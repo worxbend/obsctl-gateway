@@ -87,6 +87,11 @@ final class RawClient(socket: Socket, in: DataInputStream, val status: Int, val 
       }
       .getOrElse(throw AssertionError("no close frame"))
 
+  /** Whether nothing arrives within `millis`: a frame the relay must hold back has not come. */
+  def isQuietFor(millis: Long): Boolean =
+    Thread.sleep(millis)
+    in.available() == 0
+
   def close(): Unit = socket.close()
 
   // Server frames are unmasked and, from Uni, never longer than a test needs here.

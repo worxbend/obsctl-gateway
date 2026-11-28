@@ -1,0 +1,211 @@
+package com.worxbend.obsctl.relay.application
+
+import com.worxbend.obsctl.protocol.tunnel.{RelayMessage, SessionFailure, SessionId}
+import com.worxbend.obsctl.relay.RelayConfigFixture.{load, ExampleYaml}
+import com.worxbend.obsctl.relay.adapter.FixedRelayConfigSource
+import com.worxbend.obsctl.relay.domain.{ClientSession, ControlChannel, DataChannel, IdentifiedClient, UpstreamSession}
+import java.security.SecureRandom
+import java.util.concurrent.{LinkedBlockingQueue, TimeUnit}
+import wvlet.uni.test.*
+
+class AgentSessionsTest extends UniTest:
+  private val TimeoutMillis = 5000L
+
+  /** Waits for the next item, since `ready` and the timeout run on threads of their own. */
+  private def next[A](queue: LinkedBlockingQueue[A], what: String): A =
+    Option(queue.poll(TimeoutMillis, TimeUnit.MILLISECONDS)).getOrElse(throw AssertionError(s"no $what"))
+
+  final private class FakeSession extends ClientSession:
+    val heard: LinkedBlockingQueue[String] = LinkedBlockingQueue()
+
+    def ready(negotiatedRpcVersion: Int): Unit = heard.put(s"ready $negotiatedRpcVersion")
+
+    def failed(): Unit = heard.put("failed")
+
+    def deliver(frame: String): Unit = heard.put(s"deliver $frame")
+
+    def upstreamClosed(code: Int, reason: String): Unit = heard.put(s"closed $code $reason")
+
+    def nextHeard(): String = next(queue = heard, what = "session event")
+
+  final private class FakeControl extends ControlChannel:
+    val sent: LinkedBlockingQueue[RelayMessage] = LinkedBlockingQueue()
+
+    def send(message: RelayMessage): Unit = sent.put(message)
+
+    def close(code: Int, reason: String): Unit = ()
+
+    def nextSent(): RelayMessage = next(queue = sent, what = "control message")
+
+  final private class FakeData extends DataChannel:
+    val heard: LinkedBlockingQueue[String] = LinkedBlockingQueue()
+
+    def send(frame: String): Unit = heard.put(s"send $frame")
+
+    def close(code: Int, reason: String): Unit = heard.put(s"close $code $reason")
+
+    def nextHeard(): String = next(queue = heard, what = "data channel event")
+
+  private val client = IdentifiedClient(rpcVersion = 1, eventSubscriptions = Some(65615L))
+
+  private def newSessions(yaml: String): AgentSessions =
+    AgentSessions(configuration = FixedRelayConfigSource(config = load(yaml = yaml)), random = SecureRandom())
+
+  /** Sessions with a greeted control channel, and one session opened through them. */
+  final private case class Opened(
+    sessions:  AgentSessions,
+    control:   FakeControl,
+    session:   FakeSession,
+    sessionId: SessionId,
+    upstream:  UpstreamSession,
+  )
+
+  private def openOne(yaml: String): Opened =
+    val sessions = newSessions(yaml = yaml)
+    val control  = FakeControl()
+    sessions.greeted(channel = control)
+    val session  = FakeSession()
+    val upstream = sessions.open(client = client, session = session)
+    control.nextSent() match
+      case RelayMessage.OpenSession(sessionId, _, _) =>
+        Opened(sessions = sessions, control = control, session = session, sessionId = sessionId, upstream = upstream)
+      case other => throw AssertionError(s"expected OpenSession, got $other")
+
+  private def openOne(): Opened = openOne(yaml = ExampleYaml)
+
+  /** Claims and attaches a data channel, then answers `SessionReady`: the session is paired. */
+  private def pair(opened: Opened): FakeData =
+    val data = FakeData()
+    opened.sessions.claim(sessionId = opened.sessionId) shouldBe true
+    opened.sessions.attach(sessionId       = opened.sessionId, channel              = data)
+    opened.sessions.sessionReady(sessionId = opened.sessionId, negotiatedRpcVersion = 1)
+    opened.session.nextHeard() shouldBe "ready 1"
+    data
+
+  test("open sends OpenSession with the client's rpcVersion and eventSubscriptions, and a new id each time") {
+    val sessions = newSessions(yaml = ExampleYaml)
+    val control  = FakeControl()
+    sessions.greeted(channel = control)
+    val _        = sessions.open(client = client, session = FakeSession())
+    val _        = sessions.open(client = client.copy(eventSubscriptions = None), session = FakeSession())
+    val messages = Seq(control.nextSent(), control.nextSent())
+    messages shouldMatch {
+      case Seq(RelayMessage.OpenSession(first, 1, Some(65615)), RelayMessage.OpenSession(second, 1, None)) =>
+        first shouldNotBe second
+    }
+  }
+
+  test("without a control channel, or after it is lost, a session fails at once") {
+    val sessions = newSessions(yaml = ExampleYaml)
+    val control  = FakeControl()
+    sessions.greeted(channel = control)
+    sessions.lost(channel    = control)
+    val session  = FakeSession()
+    val _        = sessions.open(client = client, session = session)
+    session.nextHeard() shouldBe "failed"
+    control.sent.isEmpty shouldBe true
+  }
+
+  test("eventSubscriptions that do not fit the tunnel protocol fail the session without OpenSession") {
+    val sessions = newSessions(yaml = ExampleYaml)
+    val control  = FakeControl()
+    sessions.greeted(channel = control)
+    val session  = FakeSession()
+    val _        = sessions.open(client = client.copy(eventSubscriptions = Some(1L << 40)), session = session)
+    session.nextHeard() shouldBe "failed"
+    control.sent.isEmpty shouldBe true
+  }
+
+  test("SessionReady after the data channel opened makes the client ready") {
+    val opened = openOne()
+    val _      = pair(opened = opened)
+  }
+
+  test("SessionReady heard before the relay saw the data channel open still pairs the session") {
+    val opened = openOne()
+    val data   = FakeData()
+    opened.sessions.claim(sessionId = opened.sessionId) shouldBe true
+    opened.sessions.sessionReady(sessionId = opened.sessionId, negotiatedRpcVersion = 1)
+    opened.session.heard.isEmpty shouldBe true
+    opened.sessions.attach(sessionId = opened.sessionId, channel = data)
+    opened.session.nextHeard() shouldBe "ready 1"
+  }
+
+  test("SessionReady before any data channel claimed the session fails it and cancels it (rule 2)") {
+    val opened = openOne()
+    opened.sessions.sessionReady(sessionId = opened.sessionId, negotiatedRpcVersion = 1)
+    opened.session.nextHeard() shouldBe "failed"
+    opened.control.nextSent() shouldBe RelayMessage.CancelSession(sessionId = opened.sessionId)
+  }
+
+  test("a waiting session is claimed once; an unknown one never") {
+    val opened = openOne()
+    opened.sessions.claim(sessionId = opened.sessionId) shouldBe true
+    opened.sessions.claim(sessionId = opened.sessionId) shouldBe false
+    opened.sessions.claim(sessionId = SessionId.generate(random = SecureRandom())) shouldBe false
+  }
+
+  test("SessionFailed fails the client, cancels the session at the agent and closes its data channel") {
+    val opened = openOne()
+    val data   = FakeData()
+    opened.sessions.claim(sessionId = opened.sessionId) shouldBe true
+    opened.sessions.attach(sessionId        = opened.sessionId, channel = data)
+    opened.sessions.sessionFailed(sessionId = opened.sessionId, reason  = SessionFailure.ObsUnreachable)
+    opened.session.nextHeard() shouldBe "failed"
+    opened.control.nextSent() shouldBe RelayMessage.CancelSession(sessionId = opened.sessionId)
+    data.nextHeard() shouldBe "close 1000 the session was cancelled"
+    opened.sessions.claim(sessionId = opened.sessionId) shouldBe false
+  }
+
+  test("no SessionReady within the budget fails the client and cancels the session; its id cannot be claimed") {
+    val opened = openOne(yaml = ExampleYaml.replace("session_open_timeout_ms: 2000", "session_open_timeout_ms: 50"))
+    opened.session.nextHeard() shouldBe "failed"
+    opened.control.nextSent() shouldBe RelayMessage.CancelSession(sessionId = opened.sessionId)
+    opened.sessions.claim(sessionId = opened.sessionId) shouldBe false
+  }
+
+  test("a channel that opens after its session ended is closed") {
+    val opened = openOne()
+    opened.sessions.claim(sessionId = opened.sessionId) shouldBe true
+    opened.sessions.sessionFailed(sessionId = opened.sessionId, reason  = SessionFailure.Timeout)
+    val late  = FakeData()
+    opened.sessions.attach(sessionId        = opened.sessionId, channel = late)
+    late.nextHeard() shouldBe "close 1000 the session was cancelled"
+  }
+
+  test("a paired session passes frames both ways unchanged and ignores a late failure or timeout") {
+    val opened = openOne()
+    val data   = pair(opened = opened)
+    opened.upstream.send(frame = "to OBS")
+    data.nextHeard() shouldBe "send to OBS"
+    opened.sessions.fromAgent(sessionId = opened.sessionId, frame = "from OBS")
+    opened.session.nextHeard() shouldBe "deliver from OBS"
+    opened.sessions.sessionFailed(sessionId = opened.sessionId, reason = SessionFailure.Internal)
+    opened.session.heard.isEmpty shouldBe true
+    opened.control.sent.isEmpty shouldBe true
+  }
+
+  test("a client that leaves closes the paired data channel") {
+    val opened = openOne()
+    val data   = pair(opened = opened)
+    opened.upstream.close()
+    data.nextHeard() shouldBe "close 1000 the client left"
+    opened.upstream.close()
+    opened.control.sent.isEmpty shouldBe true
+  }
+
+  test("a client that leaves while its session opens cancels it at the agent") {
+    val opened = openOne()
+    opened.upstream.close()
+    opened.control.nextSent() shouldBe RelayMessage.CancelSession(sessionId = opened.sessionId)
+    opened.sessions.claim(sessionId = opened.sessionId) shouldBe false
+  }
+
+  test("a data channel that closes tells the client its code, and frames for it are dropped after") {
+    val opened = openOne()
+    val data   = pair(opened = opened)
+    opened.sessions.dataClosed(sessionId = opened.sessionId, code = 4012, reason = "OBS closed")
+    opened.session.nextHeard() shouldBe "closed 4012 OBS closed"
+    opened.upstream.send(frame = "too late")
+    data.heard.isEmpty shouldBe true
+  }

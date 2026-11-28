@@ -1,15 +1,16 @@
 package com.worxbend.obsctl.relay.application
 
 import com.worxbend.obsctl.protocol.tunnel.{AgentMessage, Limits, ObsStatus, RelayMessage, TunnelProtocol}
-import com.worxbend.obsctl.relay.domain.{AgentPresence, AgentStatus, ControlChannel, RelayConfigSource}
+import com.worxbend.obsctl.relay.domain.{AgentPresence, AgentStatus, ControlChannel, ControlEvents, RelayConfigSource}
 import java.util.concurrent.atomic.AtomicReference
 import wvlet.uni.log.LogSupport
 
 /** Holds the agent's one control channel (SPEC 4.3): a new channel replaces the open one, which is closed. The agent
   * is online once its channel has said `AgentHello`, and offline again when that channel closes. Events from a channel
-  * that has been replaced are ignored, because its close may arrive after its successor opened.
+  * that has been replaced are ignored, because its close may arrive after its successor opened. The sessions hear which
+  * channel to use and the agent's answers to `OpenSession` through `events`.
   */
-final class AgentControl(configuration: RelayConfigSource) extends AgentPresence with LogSupport:
+final class AgentControl(configuration: RelayConfigSource, events: ControlEvents) extends AgentPresence with LogSupport:
   import AgentControl.*
 
   private val held = AtomicReference[Option[HeldChannel]](None)
@@ -20,6 +21,7 @@ final class AgentControl(configuration: RelayConfigSource) extends AgentPresence
   def opened(channel: ControlChannel): Unit =
     held.getAndSet(Some(HeldChannel(channel = channel, obs = None))).foreach { previous =>
       info("a new control channel replaces the open one")
+      events.lost(channel         = previous.channel)
       previous.channel.close(code = ReplacedCode, reason = ReplacedReason)
     }
 
@@ -33,7 +35,9 @@ final class AgentControl(configuration: RelayConfigSource) extends AgentPresence
     refuse(channel = channel, detail = "a binary frame; control messages are text")
 
   def closed(channel: ControlChannel): Unit =
-    if forget(channel = channel) then info("the agent's control channel closed; the agent is offline")
+    if forget(channel = channel) then
+      events.lost(channel = channel)
+      info("the agent's control channel closed; the agent is offline")
 
   private def handle(channel: ControlChannel, message: AgentMessage): Unit =
     (standingOf(channel = channel), message) match
@@ -42,15 +46,21 @@ final class AgentControl(configuration: RelayConfigSource) extends AgentPresence
       case (Standing.AwaitingHello, _)         =>
         refuse(channel = channel, detail = "the first control message must be AgentHello")
       case (Standing.Greeted, AgentMessage.ObsStatusChanged(obs)) => val _ = record(channel = channel, obs = obs)
-      // Handled by later tasks: sessions (T1.11), heartbeats (T2.2) and TrustAck (T3.4).
-      case (Standing.Greeted, _) => ()
+      case (Standing.Greeted, AgentMessage.SessionReady(sessionId, negotiatedRpcVersion)) =>
+        events.sessionReady(sessionId = sessionId, negotiatedRpcVersion = negotiatedRpcVersion)
+      case (Standing.Greeted, AgentMessage.SessionFailed(sessionId, reason)) =>
+        events.sessionFailed(sessionId = sessionId, reason = reason)
+      // Handled by later tasks: heartbeats (T2.2) and TrustAck (T3.4).
+      case (Standing.Greeted, AgentMessage.Heartbeat | AgentMessage.TrustAck(_)) => ()
 
   private def greet(channel: ControlChannel, hello: AgentMessage.AgentHello): Unit =
     if hello.protocolVersion != TunnelProtocol.Version then
       refuse(channel = channel, detail = s"unsupported tunnel protocol version ${hello.protocolVersion}")
     else if record(channel = channel, obs = hello.obs) then
       info(s"agent ${hello.agentVersion} online; OBS reachable: ${hello.obs.reachable}")
-      channel.send(message = welcome)
+      // The sessions hear of the channel first, so an agent that has its Welcome can be sent `OpenSession`.
+      events.greeted(channel = channel)
+      channel.send(message   = welcome)
 
   private def welcome: RelayMessage.Welcome =
     val config = configuration.current
@@ -66,7 +76,7 @@ final class AgentControl(configuration: RelayConfigSource) extends AgentPresence
   // The close frame carries a fixed reason: a decoder's detail can exceed the 123 bytes a close reason may hold.
   private def refuse(channel: ControlChannel, detail: String): Unit =
     warn(s"closing the agent's control channel: $detail")
-    val _ = forget(channel = channel)
+    if forget(channel = channel) then events.lost(channel = channel)
     channel.close(code = ProtocolErrorCode, reason = ProtocolErrorReason)
 
   private def standingOf(channel: ControlChannel): Standing =

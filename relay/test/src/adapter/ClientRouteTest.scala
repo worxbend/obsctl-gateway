@@ -83,6 +83,17 @@ class ClientRouteTest extends UniTest:
     }
   }
 
+  test("a request that offers obswebsocket.json together with obswebsocket.msgpack is accepted") {
+    withRelay { relay =>
+      withAgent(relay = relay, obs = obsUp) {
+        Seq(
+          Seq(Subprotocol -> "obswebsocket.json, obswebsocket.msgpack"),
+          Seq(Subprotocol -> "obswebsocket.msgpack", Subprotocol -> "obswebsocket.json"),
+        ) foreach { headers => RawUpgrade.status(relay.plainPort, Client, headers) shouldBe 101 }
+      }
+    }
+  }
+
   test("no Sec-WebSocket-Protocol header is sent, whether or not the client asked for obswebsocket.json") {
     withRelay { relay =>
       withAgent(relay = relay, obs = obsUp) {
@@ -152,24 +163,6 @@ class ClientRouteTest extends UniTest:
         val opened = relay.opener.nextOpened()
         client.close()
         opened.upstream.awaitClosed() shouldBe true
-      }
-    }
-  }
-
-  test("without T1.11 the design's own opener closes an identified client with 1011") {
-    RelayDesign.of(config = load(yaml = LoopbackYaml)).withSession { session =>
-      val ports = session.build[RelayListeners].ports.getOrElse(throw AssertionError("the listeners did not start"))
-      val relay = Relay(
-        plainPort = ports.plain.getOrElse(throw AssertionError("the plain listener did not start")),
-        tlsPort   = ports.tls,
-        presence  = session.build[AgentPresence],
-        opener    = RecordingOpener(), // not bound: the design keeps its own opener
-      )
-      withAgent(relay = relay, obs = obsUp) {
-        Using.resource(RawUpgrade.open(port = relay.plainPort, path = Client, headers = Seq.empty)) { client =>
-          client.sendText(IdentifyFixture.all.head.frame(authentication = respond(hello = readHello(client = client))))
-          client.awaitClose() shouldBe Closed(code = 1011, reason = "the OBS session could not be opened")
-        }
       }
     }
   }

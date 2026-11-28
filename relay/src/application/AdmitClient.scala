@@ -8,10 +8,15 @@ import com.worxbend.obsctl.relay.domain.{AgentPresence, ClientRefusal, ObsVersio
 final class AdmitClient(presence: AgentPresence):
   def apply(subprotocols: Seq[String]): Either[ClientRefusal, ObsVersions] =
     for
-      _        <- Either.cond(!subprotocols.contains(AdmitClient.MsgPack), (), ClientRefusal.MsgPackRequested)
+      _ <- Either.cond(!AdmitClient.asksOnlyForMsgPack(subprotocols = subprotocols), (), ClientRefusal.MsgPackRequested)
       versions <- ObsVersions.of(status = presence.status)
     yield versions
 
 object AdmitClient:
   /** The relay speaks JSON only. `obswebsocket.json`, or no subprotocol at all, is JSON. */
   val MsgPack: String = "obswebsocket.msgpack"
+  val Json: String    = "obswebsocket.json"
+
+  /** A client that also offers JSON is served JSON (SPEC 4.2 rule 2). */
+  private def asksOnlyForMsgPack(subprotocols: Seq[String]): Boolean =
+    subprotocols.contains(MsgPack) && !subprotocols.contains(Json)

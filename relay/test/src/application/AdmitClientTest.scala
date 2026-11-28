@@ -32,9 +32,13 @@ class AdmitClientTest extends UniTest:
     admit(status = online)(subprotocols = Seq("obswebsocket.json")).isRight shouldBe true
   }
 
-  test("obswebsocket.msgpack is refused, also next to obswebsocket.json") {
-    Seq(Seq("obswebsocket.msgpack"), Seq("obswebsocket.json", "obswebsocket.msgpack")) foreach { requested =>
-      admit(status = online)(subprotocols = requested) shouldBe Left(ClientRefusal.MsgPackRequested)
+  test("a request that offers only obswebsocket.msgpack is refused") {
+    admit(status = online)(subprotocols = Seq("obswebsocket.msgpack")) shouldBe Left(ClientRefusal.MsgPackRequested)
+  }
+
+  test("obswebsocket.msgpack offered together with obswebsocket.json is admitted, in either order (rule 2)") {
+    Seq(Seq("obswebsocket.json", "obswebsocket.msgpack"), Seq("obswebsocket.msgpack", "obswebsocket.json")) foreach {
+      requested => admit(status = online)(subprotocols = requested).isRight shouldBe true
     }
   }
 

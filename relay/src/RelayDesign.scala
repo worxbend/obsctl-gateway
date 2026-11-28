@@ -1,21 +1,24 @@
 package com.worxbend.obsctl.relay
 
-import com.worxbend.obsctl.relay.adapter.{
-  ClientRoute,
-  ControlRoute,
-  FixedRelayConfigSource,
-  NoSessionOpener,
-  RelayListeners,
-}
+import com.worxbend.obsctl.relay.adapter.{ClientRoute, ControlRoute, DataRoute, FixedRelayConfigSource, RelayListeners}
 import com.worxbend.obsctl.relay.application.{
   AdmitAgent,
   AdmitClient,
+  AdmitData,
   AgentControl,
+  AgentSessions,
   ClientHandshakes,
   CurrentTrustRegistry,
   DescribeConfiguration,
 }
-import com.worxbend.obsctl.relay.domain.{AgentPresence, RelayConfig, RelayConfigSource, SessionOpener, TrustRegistry}
+import com.worxbend.obsctl.relay.domain.{
+  AgentPresence,
+  ControlEvents,
+  RelayConfig,
+  RelayConfigSource,
+  SessionOpener,
+  TrustRegistry,
+}
 import java.security.SecureRandom
 import wvlet.uni.design.Design
 
@@ -26,12 +29,16 @@ object RelayDesign:
       .bindInstance[RelayConfigSource](FixedRelayConfigSource(config = config))
       .bindImpl[TrustRegistry, CurrentTrustRegistry]
       .bindSingleton[DescribeConfiguration]
+      .bindInstance[SecureRandom](SecureRandom())
+      .bindSingleton[AgentSessions]
+      .bindImpl[ControlEvents, AgentSessions]
+      .bindImpl[SessionOpener, AgentSessions]
       .bindSingleton[AgentControl]
       .bindImpl[AgentPresence, AgentControl]
       .bindSingleton[AdmitAgent]
       .bindSingleton[ControlRoute]
-      .bindInstance[SecureRandom](SecureRandom())
-      .bindImpl[SessionOpener, NoSessionOpener]
+      .bindSingleton[AdmitData]
+      .bindSingleton[DataRoute]
       .bindSingleton[AdmitClient]
       .bindSingleton[ClientHandshakes]
       .bindSingleton[ClientRoute]

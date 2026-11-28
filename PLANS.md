@@ -264,7 +264,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `relay/`.
   - Accept: state-machine unit tests cover every transition and every close code of rule 4. Each client fixture, with `authentication` computed for the live challenge, is accepted (S2, first sentence). An upgrade while the agent is offline gets 503. No `Sec-WebSocket-Protocol` header is sent.
   - Verify: `./mill relay.test`.
-- [ ] **T1.11 Relay: session pairing** (M)
+- [x] **T1.11 Relay: session pairing** (M)
   - Do: the findings the T1.10 reviewer left (an upstream that finishes opening after its session was closed is closed, not leaked; `ClientSession` gains the way for the upstream to deliver frames and OBS's close code to the client; a request that offers `obswebsocket.json` together with `obswebsocket.msgpack` is accepted, SPEC 4.2 rule 2); after Identify, send `OpenSession`; the data route (the session header must name a waiting session, the fingerprint must be the agent's); pair the sockets; on `SessionReady` send Identified, then release buffered frames; pass frames through in both directions; close both sides when either closes.
   - Read: SPEC 4.2 rules 5–9, 4.3 (rules 2–4), the T0.5 note.
   - Depends: T1.10.

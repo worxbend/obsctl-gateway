@@ -17,8 +17,12 @@ final class ListenerFailed(listener: String, host: String, port: Int, cause: Thr
     extends RuntimeException(s"cannot listen on $host:$port ($listener listener): ${cause.getMessage}", cause)
 
 /** The plain listener and the TLS-side listener on `listen.host` (SPEC 4.4). Only the TLS-side one has agent routes. */
-final class RelayListeners(configuration: RelayConfigSource, controlRoute: ControlRoute, clientRoute: ClientRoute)
-    extends LogSupport:
+final class RelayListeners(
+  configuration: RelayConfigSource,
+  controlRoute:  ControlRoute,
+  dataRoute:     DataRoute,
+  clientRoute:   ClientRoute,
+) extends LogSupport:
   private val running = AtomicReference[Option[RunningListeners]](None)
 
   def ports: Option[ListenerPorts] = running.get().map(_.ports)
@@ -27,6 +31,7 @@ final class RelayListeners(configuration: RelayConfigSource, controlRoute: Contr
     val config = configuration.current
     val tls    = listen(name = "tls-side", port = config.listen.tlsPort, config = config)(
       _.withWebSocketRoute(TunnelProtocol.Routes.Control, controlRoute.filter)(controlRoute.handler)
+        .withWebSocketRoute(TunnelProtocol.Routes.Data, dataRoute.filter)(dataRoute.handler)
     )
     // The TLS door's client route arrives with T3.3.
     val plain =

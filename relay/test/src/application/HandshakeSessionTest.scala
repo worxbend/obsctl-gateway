@@ -12,7 +12,15 @@ import com.worxbend.obsctl.protocol.obs.{
 }
 import com.worxbend.obsctl.relay.RecordingOpener
 import com.worxbend.obsctl.relay.RelayConfigFixture.Password
-import com.worxbend.obsctl.relay.domain.{ClientConnection, ClientHandshake, IdentifiedClient, ObsVersions}
+import com.worxbend.obsctl.relay.domain.{
+  ClientConnection,
+  ClientHandshake,
+  ClientSession,
+  IdentifiedClient,
+  ObsVersions,
+  SessionOpener,
+  UpstreamSession,
+}
 import java.security.SecureRandom
 import scala.collection.mutable.ArrayBuffer
 import wvlet.uni.test.*
@@ -40,7 +48,17 @@ class HandshakeSessionTest extends UniTest:
     )
     s"""{"op":1,"d":{"rpcVersion":1,"authentication":"$response","eventSubscriptions":33}}"""
 
-  private def begin(connection: ClientConnection, opener: RecordingOpener): HandshakeSession =
+  private val identified = HandshakeCodec.encodeIdentified(identified = Identified(negotiatedRpcVersion = 1))
+
+  /** Fails the session before `open` returns, as when the agent answers at once, and hands out an upstream anyway. */
+  final private class FailingOpener extends SessionOpener:
+    val upstream: RecordingOpener.RecordingUpstream = RecordingOpener.RecordingUpstream()
+
+    def open(client: IdentifiedClient, session: ClientSession): UpstreamSession =
+      session.failed()
+      upstream
+
+  private def begin(connection: ClientConnection, opener: SessionOpener): HandshakeSession =
     HandshakeSession.begin(
       start      = ClientHandshake.start(versions = versions, password = password, challenge = challenge),
       connection = connection,
@@ -92,6 +110,38 @@ class HandshakeSessionTest extends UniTest:
     session.received(frame = goodIdentify)
     session.disconnected()
     opener.nextOpened().upstream.isClosed shouldBe true
+  }
+
+  test("readiness sends Identified, then the OBS frames held while opening in order; later ones pass straight on") {
+    val connection       = FakeConnection()
+    val opener           = RecordingOpener()
+    val session          = begin(connection = connection, opener = opener)
+    session.received(frame       = goodIdentify)
+    val opened           = opener.nextOpened()
+    opened.session.deliver(frame = "first")
+    opened.session.deliver(frame = "second")
+    connection.sent.size shouldBe 1
+    opened.session.ready(negotiatedRpcVersion = 1)
+    opened.session.deliver(frame              = "third")
+    connection.sent.toSeq.drop(1) shouldBe Seq(identified, "first", "second", "third")
+  }
+
+  test("an upstream that finishes opening after its session closed is closed, not leaked") {
+    val opener     = FailingOpener()
+    val connection = FakeConnection()
+    begin(connection = connection, opener = opener).received(frame = goodIdentify)
+    connection.closes.map(_.code).toSeq shouldBe Seq(1011)
+    opener.upstream.isClosed shouldBe true
+  }
+
+  test("an upstream that closes after Identified closes the client with its code") {
+    val connection = FakeConnection()
+    val opener     = RecordingOpener()
+    begin(connection = connection, opener = opener).received(frame = goodIdentify)
+    val opened     = opener.nextOpened()
+    opened.session.ready(negotiatedRpcVersion                      = 1)
+    opened.session.upstreamClosed(code                             = 4012, reason = "OBS closed")
+    connection.closes.toSeq shouldBe Seq(Closed(code = 4012, reason = "OBS closed"))
   }
 
   test("a second Identify before Identified closes the client with 4008 and ends the upstream") {

@@ -1,9 +1,18 @@
 package com.worxbend.obsctl.relay.application
 
-import com.worxbend.obsctl.protocol.tunnel.{AgentMessage, Limits, ObsStatus, RelayMessage, TunnelProtocol}
+import com.worxbend.obsctl.protocol.tunnel.{
+  AgentMessage,
+  Limits,
+  ObsStatus,
+  RelayMessage,
+  SessionFailure,
+  SessionId,
+  TunnelProtocol,
+}
 import com.worxbend.obsctl.relay.RelayConfigFixture.{fingerprint, load, ExampleYaml, GatewayText}
 import com.worxbend.obsctl.relay.adapter.FixedRelayConfigSource
-import com.worxbend.obsctl.relay.domain.{AgentStatus, ControlChannel}
+import com.worxbend.obsctl.relay.domain.{AgentStatus, ControlChannel, ControlEvents}
+import java.security.SecureRandom
 import scala.collection.mutable.ArrayBuffer
 import wvlet.uni.test.*
 
@@ -18,6 +27,23 @@ class AgentControlTest extends UniTest:
 
     def close(code: Int, reason: String): Unit = closes += Closed(code = code, reason = reason)
 
+  /** What the control told the sessions, in order. */
+  final private class FakeEvents extends ControlEvents:
+    val heard: ArrayBuffer[String] = ArrayBuffer.empty
+
+    def greeted(channel: ControlChannel): Unit = heard += s"greeted ${System.identityHashCode(channel)}"
+
+    def lost(channel: ControlChannel): Unit = heard += s"lost ${System.identityHashCode(channel)}"
+
+    def sessionReady(sessionId: SessionId, negotiatedRpcVersion: Int): Unit =
+      heard += s"ready ${sessionId.text} $negotiatedRpcVersion"
+
+    def sessionFailed(sessionId: SessionId, reason: SessionFailure): Unit = heard += s"failed ${sessionId.text} $reason"
+
+  private def named(event: String, channel: ControlChannel): String = s"$event ${System.identityHashCode(channel)}"
+
+  private val sessionId = SessionId.generate(random = SecureRandom())
+
   private val obsUp = ObsStatus(
     reachable           = true,
     obsStudioVersion    = Some("31.0.2"),
@@ -29,8 +55,10 @@ class AgentControlTest extends UniTest:
 
   private val protocolError = Closed(code = 1002, reason = "protocol error")
 
-  private def newControl(): AgentControl =
-    AgentControl(configuration = FixedRelayConfigSource(load(yaml = ExampleYaml)))
+  private def newControl(events: ControlEvents): AgentControl =
+    AgentControl(configuration = FixedRelayConfigSource(load(yaml = ExampleYaml)), events = events)
+
+  private def newControl(): AgentControl = newControl(events = FakeEvents())
 
   private def hello(obs: ObsStatus): String =
     AgentMessage.AgentHello(protocolVersion = TunnelProtocol.Version, agentVersion = "0.1.0", obs = obs).toJson
@@ -124,6 +152,51 @@ class AgentControlTest extends UniTest:
       channel.closes.toSeq shouldBe Seq(protocolError)
       control.status shouldBe AgentStatus.Offline
     }
+  }
+
+  test("the sessions hear the greeted channel, then its loss on close") {
+    val events  = FakeEvents()
+    val control = newControl(events = events)
+    val channel = FakeChannel()
+    control.opened(channel = channel)
+    events.heard shouldBe empty
+    control.received(channel = channel, text = hello(obs = obsUp))
+    control.closed(channel   = channel)
+    events.heard.toSeq shouldBe
+      Seq(named(event = "greeted", channel = channel), named(event = "lost", channel = channel))
+  }
+
+  test("the sessions hear that a replaced or refused channel is lost") {
+    val events          = FakeEvents()
+    val control         = newControl(events = events)
+    val first           = FakeChannel()
+    val second          = FakeChannel()
+    control.opened(channel         = first)
+    control.received(channel       = first, text = hello(obs = obsUp))
+    control.opened(channel         = second)
+    control.receivedBinary(channel = second)
+    events.heard.toSeq shouldBe Seq(
+      named(event = "greeted", channel = first),
+      named(event = "lost", channel    = first),
+      named(event = "lost", channel    = second),
+    )
+  }
+
+  test("SessionReady and SessionFailed on the greeted channel reach the sessions") {
+    val events    = FakeEvents()
+    val control   = newControl(events = events)
+    val channel   = FakeChannel()
+    control.opened(channel   = channel)
+    control.received(channel = channel, text = hello(obs = obsUp))
+    control.received(
+      channel = channel,
+      text    = AgentMessage.SessionReady(sessionId = sessionId, negotiatedRpcVersion = 1).toJson,
+    )
+    control.received(
+      channel = channel,
+      text    = AgentMessage.SessionFailed(sessionId = sessionId, reason = SessionFailure.ObsAuthFailed).toJson,
+    )
+    events.heard.toSeq.drop(1) shouldBe Seq(s"ready ${sessionId.text} 1", s"failed ${sessionId.text} ObsAuthFailed")
   }
 
   test("messages handled by later tasks are accepted without effect") {

@@ -17,16 +17,28 @@ import java.security.SecureRandom
 import wvlet.uni.test.*
 
 class ClientHandshakeTest extends UniTest:
-  import HandshakeAction.{Close, EndUpstream, Forward, Open, Send}
-  import HandshakeEvent.{Disconnected, IdentifyTimeout, OpenFailed, Received, ReceivedBinary, UpstreamReady}
+  import HandshakeAction.{Close, CloseWith, Deliver, EndUpstream, Forward, Open, Release, Send}
+  import HandshakeEvent.{
+    Disconnected,
+    IdentifyTimeout,
+    OpenFailed,
+    Received,
+    ReceivedBinary,
+    Released,
+    UpstreamClosed,
+    UpstreamFrame,
+    UpstreamReady,
+  }
 
   private val random    = SecureRandom()
   private val password  = PasswordVerifier(password = Sensitive(Password), salt = Salt.random(random = random))
   private val challenge = Challenge.random(random = random)
   private val awaiting  = ClientHandshake.AwaitingIdentify(challenge = challenge, password = password)
   private val client    = IdentifiedClient(rpcVersion = 1, eventSubscriptions = Some(65615L))
-  private val opening   = ClientHandshake.Opening(client = client)
-  private val versions  =
+  private def openingWith(held: Vector[String]): ClientHandshake = ClientHandshake.Opening(client = client, held = held)
+  private val opening                                            = openingWith(held = Vector.empty)
+  private val event    = """{"op":5,"d":{"eventType":"CurrentProgramSceneChanged","eventIntent":4}}"""
+  private val versions =
     ObsVersions(obsStudioVersion = Some("31.0.2"), obsWebSocketVersion = "5.5.4", rpcVersion = 1)
 
   private val authentication = ObsAuthentication.respond(
@@ -65,14 +77,20 @@ class ClientHandshakeTest extends UniTest:
     IdentifyFixture.all foreach { fixture =>
       awaiting.on(event = Received(frame = fixture.frame(authentication = authentication))) shouldBe {
         val identified = IdentifiedClient(rpcVersion = 1, eventSubscriptions = Some(fixture.eventSubscriptions))
-        ClientHandshake.Step(next = ClientHandshake.Opening(client = identified), actions = List(Open(identified)))
+        ClientHandshake.Step(
+          next    = ClientHandshake.Opening(client = identified, held = Vector.empty),
+          actions = List(Open(identified)),
+        )
       }
     }
   }
 
   test("an Identify without eventSubscriptions opens the session without them") {
     awaiting.on(event = Received(frame = goodIdentify)) shouldBe ClientHandshake.Step(
-      next    = ClientHandshake.Opening(client = IdentifiedClient(rpcVersion = 1, eventSubscriptions = None)),
+      next = ClientHandshake.Opening(
+        client = IdentifiedClient(rpcVersion = 1, eventSubscriptions = None),
+        held   = Vector.empty,
+      ),
       actions = List(Open(IdentifiedClient(rpcVersion = 1, eventSubscriptions = None))),
     )
   }
@@ -142,20 +160,28 @@ class ClientHandshakeTest extends UniTest:
   }
 
   test("awaiting Identify: upstream events without an upstream session change nothing") {
-    unchanged(state = awaiting, event = UpstreamReady(negotiatedRpcVersion = 1))
-    unchanged(state = awaiting, event = OpenFailed)
+    Seq(UpstreamReady(negotiatedRpcVersion = 1), OpenFailed, UpstreamFrame(event), UpstreamClosed(1000, ""), Released)
+      .foreach(upstreamEvent => unchanged(state = awaiting, event = upstreamEvent))
   }
 
-  test("opening: the upstream's readiness sends Identified with its version and starts relaying") {
-    opening.on(event = UpstreamReady(negotiatedRpcVersion = 1)) shouldBe ClientHandshake.Step(
-      next    = ClientHandshake.Relaying,
-      actions = List(Send(HandshakeCodec.encodeIdentified(identified = Identified(negotiatedRpcVersion = 1)))),
+  test("opening: an OBS frame is held, after the ones held before it, and nothing goes to the client") {
+    val held = openingWith(held = Vector("first"))
+    held.on(event = UpstreamFrame(event)) shouldBe
+      ClientHandshake.Step(next = openingWith(held = Vector("first", event)), actions = Nil)
+  }
+
+  test("opening: the upstream's readiness sends Identified with its version, then asks for the held frames") {
+    openingWith(held = Vector(event)).on(event = UpstreamReady(negotiatedRpcVersion = 1)) shouldBe ClientHandshake.Step(
+      next    = ClientHandshake.Releasing(held = Vector(event)),
+      actions = List(Send(HandshakeCodec.encodeIdentified(identified = Identified(negotiatedRpcVersion = 1))), Release),
     )
   }
 
-  test("opening: a failed upstream closes the client with 1011 (rule 9)") {
-    opening.on(event = OpenFailed) shouldBe
-      ClientHandshake.Step(next = ClientHandshake.Closed, actions = List(Close(HandshakeError.SessionUnavailable)))
+  test("opening: a failed upstream, or one that closes before it is ready, closes the client with 1011 (rule 9)") {
+    Seq(OpenFailed, UpstreamClosed(code = 1000, reason = "bye")) foreach { failure =>
+      opening.on(event = failure) shouldBe
+        ClientHandshake.Step(next = ClientHandshake.Closed, actions = List(Close(HandshakeError.SessionUnavailable)))
+    }
     HandshakeError.SessionUnavailable.closeCode shouldBe 1011
   }
 
@@ -182,10 +208,38 @@ class ClientHandshakeTest extends UniTest:
     }
   }
 
-  test("opening: a disconnect ends the upstream, and a late timeout changes nothing") {
+  test("opening: a disconnect ends the upstream, and a late timeout or a stray Released changes nothing") {
     opening.on(event = Disconnected) shouldBe
       ClientHandshake.Step(next = ClientHandshake.Closed, actions = List(EndUpstream))
     unchanged(state = opening, event = IdentifyTimeout)
+    unchanged(state = opening, event = Released)
+  }
+
+  test("releasing: Released hands over the held frames in order and asks again; with none held, relaying starts") {
+    ClientHandshake.Releasing(held = Vector("a", "b")).on(event = Released) shouldBe ClientHandshake.Step(
+      next    = ClientHandshake.Releasing(held = Vector.empty),
+      actions = List(Deliver("a"), Deliver("b"), Release),
+    )
+    ClientHandshake.Releasing(held = Vector.empty).on(event = Released) shouldBe
+      ClientHandshake.Step(next = ClientHandshake.Relaying, actions = Nil)
+  }
+
+  test("releasing: a new OBS frame waits behind the held ones; a client frame passes on") {
+    val releasing = ClientHandshake.Releasing(held = Vector("a"))
+    releasing.on(event = UpstreamFrame(event)) shouldBe
+      ClientHandshake.Step(next = ClientHandshake.Releasing(held = Vector("a", event)), actions = Nil)
+    releasing.on(event = Received("request")) shouldBe
+      ClientHandshake.Step(next = releasing, actions = List(Forward("request")))
+  }
+
+  test("releasing: a binary frame, a disconnect and an upstream close end the session as in relaying") {
+    val releasing = ClientHandshake.Releasing(held = Vector("a"))
+    Seq(ReceivedBinary, Disconnected, UpstreamClosed(code = 4012, reason = "x")) foreach { ending =>
+      releasing.on(event = ending) shouldBe ClientHandshake.Relaying.on(event = ending)
+    }
+    Seq(UpstreamReady(negotiatedRpcVersion = 1), OpenFailed, IdentifyTimeout) foreach { late =>
+      unchanged(state = releasing, event = late)
+    }
   }
 
   test("relaying: every client frame passes on unchanged, even one OBS would refuse") {
@@ -204,16 +258,45 @@ class ClientHandshakeTest extends UniTest:
       ClientHandshake.Step(next = ClientHandshake.Closed, actions = List(EndUpstream))
   }
 
-  test("relaying: late upstream events and a late timeout change nothing") {
-    Seq(UpstreamReady(negotiatedRpcVersion = 1), OpenFailed, IdentifyTimeout) foreach { event =>
-      unchanged(state = ClientHandshake.Relaying, event = event)
+  test("relaying: every OBS frame goes to the client unchanged") {
+    ClientHandshake.Relaying.on(event = UpstreamFrame(event)) shouldBe
+      ClientHandshake.Step(next = ClientHandshake.Relaying, actions = List(Deliver(event)))
+  }
+
+  test("relaying: the upstream's close code closes the client unchanged (rule 8)") {
+    Seq(1000 -> "bye", 1001 -> "going away", 4012 -> "x") foreach { (code, reason) =>
+      ClientHandshake.Relaying.on(event = UpstreamClosed(code = code, reason = reason)) shouldBe
+        ClientHandshake.Step(next = ClientHandshake.Closed, actions = List(CloseWith(code = code, reason = reason)))
+    }
+  }
+
+  test("relaying: an upstream lost without a close frame closes the client with 1012 (rule 8)") {
+    Seq(1005, 1006, 1015) foreach { code =>
+      ClientHandshake.Relaying.on(event = UpstreamClosed(code = code, reason = "")) shouldBe ClientHandshake.Step(
+        next    = ClientHandshake.Closed,
+        actions = List(CloseWith(code = 1012, reason = "the OBS connection was lost")),
+      )
+    }
+  }
+
+  test("relaying: late upstream events, a stray Released and a late timeout change nothing") {
+    Seq(UpstreamReady(negotiatedRpcVersion = 1), OpenFailed, IdentifyTimeout, Released) foreach { late =>
+      unchanged(state = ClientHandshake.Relaying, event = late)
     }
   }
 
   test("closed: every event is absorbed") {
-    Seq(Received(goodIdentify), ReceivedBinary, IdentifyTimeout, UpstreamReady(1), OpenFailed, Disconnected) foreach {
-      event => unchanged(state = ClientHandshake.Closed, event = event)
-    }
+    Seq(
+      Received(goodIdentify),
+      ReceivedBinary,
+      IdentifyTimeout,
+      UpstreamReady(1),
+      OpenFailed,
+      UpstreamFrame(event),
+      UpstreamClosed(1000, ""),
+      Released,
+      Disconnected,
+    ) foreach { late => unchanged(state = ClientHandshake.Closed, event = late) }
   }
 
   test("close reasons name no secret and fit a close frame") {

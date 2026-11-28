@@ -11,7 +11,16 @@ enum HandshakeAction:
   /** A client frame after Identified, passed on unchanged (SPEC 4.2 rule 6). */
   case Forward(frame: String)
 
+  /** A frame from OBS, passed to the client unchanged (SPEC 4.2 rule 6). */
+  case Deliver(frame: String)
+
+  /** Report `Released` once the actions before this one are done, to fetch the OBS frames that arrived meanwhile. */
+  case Release
+
   case Close(error: HandshakeError)
+
+  /** Close the client with the code the upstream closed with (SPEC 4.2 rule 8). */
+  case CloseWith(code: Int, reason: String)
 
   /** End the upstream session, because the client is gone or was closed. */
   case EndUpstream

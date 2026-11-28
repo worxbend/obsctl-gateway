@@ -7,6 +7,6 @@ enum ClientRefusal:
   case ObsUnreachable
 
   def message: String = this match
-    case MsgPackRequested => "it asked for obswebsocket.msgpack, which the relay does not speak"
+    case MsgPackRequested => "it asked only for obswebsocket.msgpack, which the relay does not speak"
     case AgentOffline     => "the agent is offline"
     case ObsUnreachable   => "OBS is unreachable"
