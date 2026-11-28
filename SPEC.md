@@ -466,7 +466,7 @@ far expiry date.
 ## 11. Boundaries
 
 - **Always:** pass the three gates before a commit; keep frames opaque after Identified; validate everything that arrives from a client, the agent, the edge or a file; keep secrets inside `Sensitive`; stay inside the paths the task owns.
-- **Ask first** (stop the task and mark it blocked): a dependency not listed in section 6; a change to a requirement in section 2 or a decision in section 12; a change to the tunnel protocol after checkpoint 1 or to the configuration format after checkpoint 3; pushing to `main`, tags, releases, packages, creating a repository or touching the OCI host (pushing phase and task branches and opening pull requests is allowed once T0.8 is done); anything in the client repositories; acting on a real OBS (scene changes, starting a stream).
+- **Ask first** (stop the task and mark it blocked): a dependency not listed in section 6; a change to a requirement in section 2 or a decision in section 12; a change to the tunnel protocol after checkpoint 1 or to the configuration format after checkpoint 3; tags, releases, packages, creating a repository or touching the OCI host (the orchestrator commits and pushes to `main` directly, as the owner asked); anything in the client repositories; acting on a real OBS (scene changes, starting a stream).
 - **Never:** send the OBS password or the gateway password to another component or a log; parse or rewrite OBS frames after Identified; share one OBS connection between clients; accept a TLS-door caller without a registered fingerprint; create or log private keys; weaken or delete a failing test to make it pass.
 
 ## 12. Decisions

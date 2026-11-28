@@ -1,6 +1,6 @@
 # Plan: obsctl-gateway
 
-**Status: approved 2026-11-28. Phase 1 is built; checkpoint 1 awaits the owner.**
+**Status: approved 2026-11-28. Phase 1 is built and on `main`; checkpoint 1 awaits the owner's check.**
 
 [GOALS.md](GOALS.md) says why; [SPEC.md](SPEC.md) says what. This file says in which order, and how
 agents work it. Task ids, spec section numbers (`SPEC 4.2`), findings (`F5`), decisions (`D6`), risks
@@ -23,10 +23,9 @@ agents work it. Task ids, spec section numbers (`SPEC 4.2`), findings (`F5`), de
 
 ### Branches
 
-- The orchestrator creates `phase-0` from `main` when T0.0 is done, and `phase-<n+1>` from `main` when the pull request of checkpoint n has merged.
-- Each task runs in its own git worktree on a branch `<task id>-<slug>` cut from the current phase branch.
-- A task marked "may run alongside phase n" branches from and merges into `phase-<n>`.
-- Pushing phase and task branches and opening pull requests is allowed; `main`, tags and releases are the owner's (SPEC 11).
+- All work lands on `main` directly: no phase branches and no pull requests. This is the owner's rule since 2026-11-28; phases 0 and 1 still used phase branches.
+- Each task runs in its own git worktree on a local branch `<task id>-<slug>` cut from `main`. The branch is deleted after its merge.
+- The orchestrator commits and pushes `main`; tags and releases are the owner's (SPEC 11).
 
 ### Picking work
 
@@ -50,20 +49,20 @@ orchestrator widens `Owns` or opens a fix task.
 1. The reviewer gets the task entry and the diff. It runs `Verify`, reads the implementer's gate output, checks each `Accept` line against a test, and checks SPEC 9 and SPEC 11.
 2. Reviewer output: first line `VERDICT: clean` or `VERDICT: changes`; then one line per `Accept` line, "met" or "not met" with the test name; then findings marked Critical, Required or Optional, each with file and line.
 3. Critical and Required findings go back by resuming the same implementer. After two rounds without `VERDICT: clean` the task is blocked.
-4. The orchestrator squash-merges the task branch into the phase branch, runs the three gates there with `OBSCTL_SLOW=1`, ticks the box, and starts whatever became ready.
+4. The orchestrator squash-merges the task branch onto `main`, runs the three gates there with `OBSCTL_SLOW=1`, ticks the box, pushes, and starts whatever became ready.
 
 ### When something is in the way
 
 - **Blocked.** A task that needs an "ask first" item, an owner-only action, or a dependency that failed is marked `[!]`. Other ready tasks continue. An `Accept` line is never weakened to get around a blocker.
 - **The spec is wrong.** Stop the task and report what is wrong and what the spec should say. The orchestrator changes `SPEC.md` and the affected tasks; a requirement (SPEC 2) or a decision (SPEC 12) changes only with the owner.
 - **A spike says no.** Record it in the spike note with the fallback from SPEC 13. The orchestrator amends spec and plan at checkpoint 0.
-- **A gate fails on the phase branch after a merge.** Fix it before starting anything else.
+- **A gate fails on `main` after a merge.** Fix it before starting anything else.
 
 ### Checkpoints
 
 A checkpoint ends a phase. The orchestrator writes `docs/checkpoints/CP<n>.md` (tasks done, evidence for
 each success criterion claimed, deviations from the spec, risks that changed, how to try the result) and
-opens a pull request from `phase-<n>` to `main`.
+pushes it to `main`.
 
 - An **owner** checkpoint stops the run until the owner approves; the orchestrator then ticks its box.
 - A **report-only** checkpoint does not stop the run unless one of its criteria failed.

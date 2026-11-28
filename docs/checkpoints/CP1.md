@@ -1,11 +1,14 @@
 # Checkpoint 1: walking skeleton
 
-Date: 2026-11-28. Branch: `phase-1`. Owner checkpoint: the run stops here until the owner approves.
+Date: 2026-11-28. Owner checkpoint: the run stops here until the owner approves.
+
+The owner asked on 2026-11-28 for all commits to go directly to `main`, so phase 1 is on `main` already and
+the pull request that carried it is closed. The check below is still the owner's to run.
 
 ## What the owner is asked to do
 
 1. Run the check below: real obsctl, through the local stack, against the real OBS.
-2. Approve merging `phase-1` into `main`, or say what to change.
+2. Say whether phase 2 may start, or what to change.
 
 The tunnel protocol between agent and relay is frozen once this checkpoint is approved: later changes to
 it need the owner (SPEC 11).
@@ -18,7 +21,7 @@ It takes about five minutes. Nothing here changes OBS unless a step says so.
 2. In one terminal, start the stack against that OBS. `OBS_WEBSOCKET_PASSWORD` is the password OBS shows in that settings window:
 
    ```sh
-   cd ~/Projects/obsctl-gateway && git switch phase-1
+   cd ~/Projects/obsctl-gateway && git switch main
    OBS_WEBSOCKET_PASSWORD='<the OBS password>' \
      ./mill e2e.test.runMain com.worxbend.obsctl.e2e.LocalStack --obs-url ws://127.0.0.1:4455
    ```
@@ -108,4 +111,4 @@ and smaller findings were written into the next task of the same module.
 
 ## Next
 
-After approval: merge the pull request, cut `phase-2`, and start with T2.8, then T2.1.
+After approval: start phase 2 on `main` with T2.8, then T2.1.
