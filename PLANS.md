@@ -146,7 +146,7 @@ Sizes: S = 1–2 files, M = 3–5 files. Every task is also done only when the t
   - Owns: `spikes/t04/`, `docs/spikes/T0.4.md`.
   - Accept: the note answers (a) and, if needed, (b), with evidence and the working code.
   - Verify: `./mill spikes.t04.run`.
-- [ ] **T0.5 Spike: Uni behaviours the relay relies on** (M)
+- [x] **T0.5 Spike: Uni behaviours the relay relies on** (M)
   - Do: answer (a) a per-route filter can answer 400, 403, 429 and 503 before the upgrade and the client sees that status; (b) filter and handler can read request headers; (c) two servers with different routes run in one process; (d) `send` may be called from another thread and keeps frame order; (e) what a `send` does when the peer stops reading, and after how long the connection ends; (f) the ping setting detects a dead peer and how fast; (g) what happens to a message over the size limit, and which close code the peer sees; (h) `YAML.parseDocument` with `set`, `remove` and `toYaml` keeps comments and flow lists, and how `YAML.fromYaml` reports an unknown key; (i) a 4 MiB text message passes Uni's client and server both ways; (j) a server bound to `0.0.0.0` accepts a request whose `Host` is a public IP address; (k) which server settings can change only at start.
   - Read: F10, F14, F16, SPEC 4.2 rules 2 and 7, 4.5.
   - Depends: T0.0.
