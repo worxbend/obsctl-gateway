@@ -208,7 +208,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `testkit/`.
   - Accept: `obs-websocket-client-sttp` connects and calls `GetVersion`. A wrong password is closed with 4009. A second Identify is closed with 4008. A scripted event reaches the client.
   - Verify: `./mill testkit.test`.
-- [ ] **T1.4 Tunnel protocol** (S)
+- [x] **T1.4 Tunnel protocol** (S)
   - Do: every control message of SPEC 4.3 as a sealed type with `Weaver` codecs; the protocol version constant; the route and header names of SPEC 4.3 and 4.4.
   - Read: SPEC 4.3, 4.4.
   - Depends: T1.1.
