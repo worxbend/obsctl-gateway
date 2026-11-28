@@ -24,7 +24,7 @@ relay certificate change reconnects everyone once. Say so if that is not what wa
 | T0.6 Spike: Caddy reload and forwarding | Done | `docs/spikes/T0.6.md`; `./mill spikes.t06.run`: 17 of 17 checks; one required wording fix applied (see Deviations) |
 | T0.7 Spike: native image with client TLS | Done | `docs/spikes/T0.7.md`; native binary, 4 of 4 checks, no JDK on the path; reviewed clean |
 | T0.8 Publish the repository | Done | https://github.com/worxbend/obsctl-gateway is public; `main` and `phase-0` are pushed; `main` takes changes through pull requests only |
-| T0.1 Conventions and CI | In progress | Started after T0.8 |
+| T0.1 Conventions and CI | Done | Pull request #1: CI green on the final commit, and red on a deliberately mis-formatted file; reviewed clean |
 
 The three gates pass on `phase-0` after every merge.
 
@@ -73,6 +73,16 @@ Spec:
 
 Plan: T1.1, T1.7, T2.2, T2.3, T2.4, T3.2, T3.6, T3.7, T3.8 and T4.2 now name these facts in `Do`,
 `Read` or `Accept`. ADR-006 gained one consequence line.
+
+## Owner actions left from T0.1
+
+None of these blocks the run.
+
+1. **Let update pull requests trigger CI (recommended).** Create a GitHub App for Scala Steward (Settings > Developer settings > GitHub Apps > New GitHub App; webhook off; repository permissions Contents and Pull requests read and write, Metadata read-only), install it on this repository only, and add three repository secrets: `SCALA_STEWARD_APP_ID`, `SCALA_STEWARD_APP_INSTALLATION_ID` and `SCALA_STEWARD_APP_PRIVATE_KEY` (the whole `.pem` content). Without the App, Scala Steward opens pull requests as `github-actions[bot]` and CI does not start on them by itself.
+2. **After this checkpoint's pull request is on `main`:** the update workflow gets its first run (`gh workflow run scala-steward.yml`), and Dependabot starts by itself. The orchestrator checks both.
+3. **Optional:** set Settings > Actions > General > Workflow permissions to read-only. The workflows already declare their own permissions.
+
+No tool updates the JDK and GraalVM pins or the Mill launcher script; the runbook (T4.4) gets a regular manual check for them.
 
 ## Deviations from the plan's own rules
 

@@ -107,7 +107,7 @@ Parallel lanes, as they follow from `Depends` and `Owns`:
 - Spikes: Uni under Mill; a Uni WebSocket round trip with close code 4009, on the JVM and as a GraalVM native image; three Uni listeners in one process; the latest Scala and JDK with `-release:25`.
 - Build skeleton with every module of SPEC 8 wired, including test modules and the `spikes/` group file; the three gates pass. `LICENSE` (MIT). No application code.
 - An independent review of these documents; its 25 findings are applied.
-- Phase 0: decision records and all five spikes are merged on `phase-0`; their results are in SPEC 3 (F17–F22) and summarised in `docs/checkpoints/CP0.md`. T0.1 and T0.8 wait for the owner's go-ahead to publish.
+- Phase 0: decision records and all five spikes are merged on `phase-0`; their results are in SPEC 3 (F17–F22) and summarised in `docs/checkpoints/CP0.md`. The repository is published and CI runs (T0.8, T0.1).
 
 ## 4. Tasks
 
@@ -120,7 +120,7 @@ Sizes: S = 1–2 files, M = 3–5 files. Every task is also done only when the t
   - Depends: the owner's approval of the spec and this plan.
   - Owns: git history.
   - Accept: `git status` is clean and `phase-0` exists.
-- [ ] **T0.1 Conventions and CI** (M)
+- [x] **T0.1 Conventions and CI** (M)
   - Do: house scalafmt settings (120 columns, trailing commas); README skeleton; CI workflow running the three gates with `OBSCTL_SLOW=1`, Docker available and actions pinned by commit; configuration for automated dependency update pull requests from a tool that reads `build.mill`.
   - Read: SPEC 6, 7.
   - Depends: T0.8.
@@ -406,7 +406,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Accept: S14, with each binary proven by a CI run that starts it and runs `trust`.
   - Verify: `./mill agent.nativeImage`; links to the CI runs.
 - [ ] **T4.4 Runbook** (S)
-  - Do: instance and OCI security list (ports 443 and 4455); creating the certificates; first start; installing the agent; connecting each client; every procedure of SPEC 4.6; upgrading.
+  - Do: instance and OCI security list (ports 443 and 4455); creating the certificates; first start; installing the agent; connecting each client; every procedure of SPEC 4.6; upgrading; a regular check of the pins no update tool covers (the JDK, GraalVM and the Mill launcher).
   - Read: SPEC 4.4–4.6, 5.
   - Depends: T4.2, T4.3.
   - Owns: `docs/runbook.md`.

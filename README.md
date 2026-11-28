@@ -8,10 +8,10 @@ pinned certificate in both directions.
 ```
  client machines              public network (OCI)            OBS host (private, behind NAT)
 
- ┌────────────┐  ws / wss    ┌──────────────────┐    wss     ┌─────────┐   ws     ┌────────────┐
- │ OBSCTL     │ ───────────▶ │  obsctl-gateway  │ ◀───────── │  agent  │ ───────▶ │ OBS Studio │
+ ┌────────────┐  ws / wss    ┌──────────────────┐    wss     ┌─────────┐   ws      ┌────────────┐
+ │ OBSCTL     │ ───────────▶ │  obsctl-gateway  │ ◀───────── │  agent  │ ────────▶ │ OBS Studio │
  │ clients    │  OBS WS 5.x  │  relay           │  outbound  │ daemon  │ 127.0.0.1 │ websocket  │
- └────────────┘              └──────────────────┘  tunnel    └─────────┘  :4455    └────────────┘
+ └────────────┘              └──────────────────┘  tunnel    └─────────┘  :4455     └────────────┘
 ```
 
 ## State
