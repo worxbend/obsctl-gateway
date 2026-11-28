@@ -126,7 +126,7 @@ Sizes: S = 1–2 files, M = 3–5 files. Every task is also done only when the t
   - Owns: `.scalafmt.conf`, `.github/`, `README.md`.
   - Accept: CI is green on the pull request of this task. A mis-formatted file fails CI. The update tool's configuration is valid and its workflow completes one manual run; anything only the owner can enable is listed for checkpoint 0.
   - Verify: the three gates; links to the CI runs.
-- [ ] **T0.2 Decision records** (S)
+- [x] **T0.2 Decision records** (S)
   - Do: one ADR per decision D1–D14 (context, decision, alternatives, consequences) and an index.
   - Read: SPEC 12.
   - Depends: T0.0.
