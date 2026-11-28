@@ -236,7 +236,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `relay/`.
   - Accept: the example file of SPEC 4.5 loads. A fingerprint with two roles, a password under 16 characters and an unknown key each fail `check` with a message naming the problem. `TrustRegistry` answers client, agent or none.
   - Verify: `./mill relay.test`.
-- [ ] **T1.7 Relay: listeners and agent control route** (M)
+- [x] **T1.7 Relay: listeners and agent control route** (M)
   - Do: the four findings the T1.6 reviewer left (an unknown option or extra argument is a usage error, exit 2; so is no argument at all; a blank `listen.host` is refused; an address block with host bits set is refused); the `run` command; the two listeners on `listen.host`, accepting the `Host` values the edge passes on (F21); the control route on the TLS-side listener, which requires exactly one canonical fingerprint header belonging to the agent; presence of the one agent with its OBS status; `Welcome`.
   - Read: SPEC 4.1, 4.3, 4.4, the T0.5 note.
   - Depends: T1.4, T1.6, T1.14.

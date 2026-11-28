@@ -10,6 +10,7 @@ enum RelayConfigError:
   case DuplicateClientName(name: String)
   case InvalidAddressBlock(key: String, text: String)
   case OutOfRange(key: String, value: Int, range: String)
+  case BlankValue(key: String)
 
   // Never shows the password, nor how long it is.
   def message: String = this match
@@ -20,5 +21,7 @@ enum RelayConfigError:
       s"${fingerprint.canonical} is registered for ${holders.map(_.description).mkString(" and ")}; " +
         "a fingerprint has exactly one role"
     case DuplicateClientName(name)      => s"the client name '$name' is used more than once"
-    case InvalidAddressBlock(key, text) => s"'$key': '$text' is not an address block such as 192.0.2.0/24"
-    case OutOfRange(key, value, range)  => s"'$key' is $value, but must be $range"
+    case InvalidAddressBlock(key, text) =>
+      s"'$key': '$text' is not an address block such as 192.0.2.0/24, with no bits set past the prefix"
+    case OutOfRange(key, value, range) => s"'$key' is $value, but must be $range"
+    case BlankValue(key)               => s"'$key' must not be blank"

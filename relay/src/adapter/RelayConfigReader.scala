@@ -20,7 +20,7 @@ import java.time.Duration
 
 /** Reads `relay.yml` and the password file into a validated snapshot; each call makes a new salt. */
 final class RelayConfigReader(environment: Map[String, String], random: SecureRandom):
-  import ValueRange.{port, positive, positiveMillis}
+  import ValueRange.{nonBlank, port, positive, positiveMillis}
 
   def read(file: Path): Either[RelayConfigError, RelayConfig] =
     ConfigFile
@@ -48,10 +48,11 @@ final class RelayConfigReader(environment: Map[String, String], random: SecureRa
 
   private def listenConfig(section: ListenSection): Either[RelayConfigError, ListenConfig] =
     for
+      host      <- nonBlank(key = "listen.host", value = section.host)
       plainPort <- port(key = "listen.plain.port", value = section.plain.port)
       tlsPort   <- port(key = "listen.tls.port", value = section.tls.port)
     yield ListenConfig(
-      host    = section.host,
+      host    = host,
       plain   = PlainListener(port = plainPort, isEnabled = section.plain.enabled),
       tlsPort = tlsPort,
     )
@@ -117,6 +118,9 @@ private object ValueRange:
 
   def positive(key: String, value: Int): Either[RelayConfigError, Int] =
     Either.cond(value >= 1, value, RelayConfigError.OutOfRange(key = key, value = value, range = "at least 1"))
+
+  def nonBlank(key: String, value: String): Either[RelayConfigError, String] =
+    Either.cond(!value.isBlank, value, RelayConfigError.BlankValue(key = key))
 
   def positiveMillis(key: String, value: Int): Either[RelayConfigError, Duration] =
     positive(key = key, value = value).map(millis => Duration.ofMillis(millis))

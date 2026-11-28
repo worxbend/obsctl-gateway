@@ -6,10 +6,13 @@ import com.worxbend.obsctl.relay.RelayConfigFixture.{
   ExampleYaml,
   GatewayText,
   LaptopText,
+  LoopbackYaml,
   Password,
 }
+import com.worxbend.obsctl.relay.adapter.StopSignal
 import java.io.{ByteArrayOutputStream, PrintStream}
 import java.nio.charset.StandardCharsets.UTF_8
+import java.util.concurrent.{CompletableFuture, TimeUnit}
 import wvlet.uni.test.*
 
 class MainTest extends UniTest:
@@ -23,6 +26,7 @@ class MainTest extends UniTest:
       environment = Map.empty,
       out         = PrintStream(out, true, UTF_8),
       err         = PrintStream(err, true, UTF_8),
+      stop        = StopSignal(),
     )
     Outcome(exitCode = code, out = out.toString(UTF_8), err = err.toString(UTF_8))
 
@@ -79,4 +83,71 @@ class MainTest extends UniTest:
     val outcome = runMain(args = Seq("launch"))
     outcome.exitCode shouldBe 2
     outcome.err shouldContain "launch"
+  }
+
+  test("no argument at all is a usage error") {
+    val outcome = runMain(args = Seq.empty)
+    outcome.exitCode shouldBe 2
+    outcome.err shouldContain "no command given"
+  }
+
+  test("an unknown option is a usage error, naming it") {
+    withConfigFile(yaml = ExampleYaml, password = Password) { file =>
+      val outcome = runMain(args = Seq("check", "--config", file.toString, "--verbose"))
+      outcome.exitCode shouldBe 2
+      outcome.err shouldContain "--verbose"
+    }
+  }
+
+  test("an extra argument is a usage error, naming it") {
+    withConfigFile(yaml = ExampleYaml, password = Password) { file =>
+      Seq(Seq("check", "--config", file.toString, "extra"), Seq("check", "extra", "--config", file.toString)) foreach {
+        args =>
+          val outcome = runMain(args = args)
+          outcome.exitCode shouldBe 2
+          outcome.err shouldContain "unexpected argument 'extra'"
+      }
+    }
+  }
+
+  test("--help shows the commands and succeeds") {
+    runMain(args = Seq("--help")).exitCode shouldBe 0
+  }
+
+  test("run without --config is a usage error") {
+    val outcome = runMain(args = Seq("run"))
+    outcome.exitCode shouldBe 2
+    outcome.err shouldContain "config"
+  }
+
+  test("run with an invalid configuration fails before listening") {
+    withConfigFile(yaml = LoopbackYaml + "extra: 1\n", password = Password) { file =>
+      val outcome = runMain(args = Seq("run", "--config", file.toString))
+      outcome.exitCode shouldBe 1
+      outcome.err shouldContain "unknown key 'extra'"
+    }
+  }
+
+  test("run serves until it is told to stop, then finishes with 0") {
+    withConfigFile(yaml = LoopbackYaml, password = Password) { file =>
+      val out    = ByteArrayOutputStream()
+      val stop   = StopSignal()
+      val result = CompletableFuture.supplyAsync { () =>
+        Main.run(
+          args        = Seq("run", "--config", file.toString),
+          environment = Map.empty,
+          out         = PrintStream(out, true, UTF_8),
+          err         = PrintStream(ByteArrayOutputStream(), true, UTF_8),
+          stop        = stop,
+        )
+      }
+      val deadline = System.nanoTime() + 5_000_000_000L
+      while !out.toString(UTF_8).contains("is running") && System.nanoTime() < deadline do Thread.sleep(10)
+      out.toString(UTF_8) shouldContain "obsctl-relay is running on 127.0.0.1"
+      result.isDone shouldBe false
+      stop.request()
+      result.get(10, TimeUnit.SECONDS) shouldBe 0
+      out.toString(UTF_8) shouldContain "obsctl-relay stopped"
+      stop.awaitFinished()
+    }
   }

@@ -240,3 +240,22 @@ class RelayConfigReaderTest extends UniTest:
       case Left(RelayConfigError.Unloadable(ConfigError.InvalidFingerprint("clients[0].certificates[0]", _))) =>
     }
   }
+
+  test("a blank listen.host fails, naming its key") {
+    Seq("\"\"", "\"  \"") foreach { host =>
+      read(yaml = ExampleYaml.replace("host: 127.0.0.1", s"host: $host")) shouldBe
+        Left(RelayConfigError.BlankValue(key = "listen.host"))
+    }
+  }
+
+  test("an address block with bits set past its prefix fails with the path of its key") {
+    Seq("192.0.2.1/24", "11.0.0.0/7", "2001:db8::1/32") foreach { text =>
+      read(yaml = ExampleYaml.replace("allowed_addresses: []", s"allowed_addresses: [ \"$text\" ]")) shouldBe
+        Left(RelayConfigError.InvalidAddressBlock(key = "allowed_addresses[0]", text = text))
+    }
+  }
+
+  test("an address block whose prefix covers the whole address loads") {
+    read(yaml = ExampleYaml.replace("allowed_addresses: []", "allowed_addresses: [ 192.0.2.7/32, 0.0.0.0/0 ]"))
+      .map(_.allowedAddresses.map(_.text)) shouldBe Right(Seq("192.0.2.7/32", "0.0.0.0/0"))
+  }

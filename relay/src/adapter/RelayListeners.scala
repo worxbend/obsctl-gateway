@@ -1,0 +1,56 @@
+package com.worxbend.obsctl.relay.adapter
+
+import com.worxbend.obsctl.protocol.tunnel.TunnelProtocol
+import com.worxbend.obsctl.relay.domain.{RelayConfig, RelayConfigSource}
+import java.util.concurrent.atomic.AtomicReference
+import scala.util.control.NonFatal
+import wvlet.uni.http.{Http, HttpServer, HttpServerConfig}
+import wvlet.uni.log.LogSupport
+
+/** The ports the listeners got; a configured port 0 becomes the one the system chose. */
+final case class ListenerPorts(plain: Option[Int], tls: Int)
+
+/** The plain listener and the TLS-side listener on `listen.host` (SPEC 4.4). Only the TLS-side one has agent routes. */
+final class RelayListeners(configuration: RelayConfigSource, controlRoute: ControlRoute) extends LogSupport:
+  private val running = AtomicReference[Option[RunningListeners]](None)
+
+  def ports: Option[ListenerPorts] = running.get().map(_.ports)
+
+  def start(): Unit =
+    val config = configuration.current
+    val tls    = listener(name = "tls-side", port = config.listen.tlsPort, config = config)
+      .withWebSocketRoute(TunnelProtocol.Routes.Control, controlRoute.filter)(controlRoute.handler)
+      .start()
+    // The client route arrives with the client handshake (T1.10); until then the plain listener answers 404.
+    val plain =
+      try
+        Option.when(config.listen.plain.isEnabled)(
+          listener(name = "plain", port = config.listen.plain.port, config = config).start()
+        )
+      catch
+        case NonFatal(error) =>
+          tls.stop()
+          throw error
+    val started = RunningListeners(plain = plain, tls = tls)
+    running.set(Some(started))
+    info(s"listening on ${config.listen.host}: ${started.ports}")
+
+  def stop(): Unit =
+    running.getAndSet(None).foreach { listeners =>
+      listeners.plain.foreach(_.stop())
+      listeners.tls.stop()
+      info("both listeners stopped")
+    }
+
+  // The edge passes on the `Host` the caller dialled, a public IP address, which a server bound to 127.0.0.1 would
+  // refuse with 403 (F21). Only the edge reaches these listeners, so the host check guards nothing.
+  private def listener(name: String, port: Int, config: RelayConfig): HttpServerConfig =
+    Http.server
+      .withName(name)
+      .withHost(config.listen.host)
+      .withPort(port)
+      .noHostCheck
+      .withShutdownTimeoutMillis(config.limits.shutdownTimeout.toMillis)
+
+final private case class RunningListeners(plain: Option[HttpServer], tls: HttpServer):
+  def ports: ListenerPorts = ListenerPorts(plain = plain.map(_.localPort), tls = tls.localPort)

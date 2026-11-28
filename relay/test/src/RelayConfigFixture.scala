@@ -1,7 +1,10 @@
 package com.worxbend.obsctl.relay
 
 import com.worxbend.obsctl.kernel.CertificateFingerprint
+import com.worxbend.obsctl.relay.adapter.RelayConfigReader
+import com.worxbend.obsctl.relay.domain.RelayConfig
 import java.nio.file.{Files, Path}
+import java.security.SecureRandom
 import java.util.Comparator
 
 /** `relay.yml` files for tests: the example of SPEC 4.5, with full fingerprints and a password file beside it. */
@@ -46,6 +49,16 @@ object RelayConfigFixture:
        |agent: { certificates: [ "$AgentText" ] }
        |clients: [ { name: laptop, certificates: [ "$LaptopText" ] } ]
        |""".stripMargin
+
+  /** The example with both ports 0, so that the system picks free ones. */
+  val LoopbackYaml: String = ExampleYaml.replace("port: 8455", "port: 0").replace("port: 8443", "port: 0")
+
+  def load(yaml: String): RelayConfig =
+    withConfigFile(yaml = yaml, password = Password) { file =>
+      RelayConfigReader(environment = Map.empty, random = SecureRandom())
+        .read(file = file)
+        .fold(error => throw IllegalStateException(error.message), identity)
+    }
 
   def fingerprint(text: String): CertificateFingerprint =
     CertificateFingerprint.parse(text = text).fold(error => throw IllegalArgumentException(error.message), identity)

@@ -3,28 +3,18 @@ package com.worxbend.obsctl.relay
 import com.worxbend.obsctl.relay.RelayConfigFixture.{
   digest,
   fingerprint,
-  withConfigFile,
+  load,
   AgentText,
   ExampleYaml,
   GatewayText,
   LaptopText,
-  Password,
 }
-import com.worxbend.obsctl.relay.adapter.RelayConfigReader
 import com.worxbend.obsctl.relay.domain.{CallerRole, RelayConfig, RelayConfigSource, TrustRegistry}
-import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicReference
 import wvlet.uni.design.Design
 import wvlet.uni.test.*
 
 class RelayDesignTest extends UniTest:
-  private def load(yaml: String): RelayConfig =
-    withConfigFile(yaml = yaml, password = Password) { file =>
-      RelayConfigReader(environment = Map.empty, random = SecureRandom())
-        .read(file = file)
-        .fold(error => throw IllegalStateException(error.message), identity)
-    }
-
   /** Stands in for the reloading source of T3.4. */
   final private class SwappableSource(initial: RelayConfig) extends RelayConfigSource:
     private val snapshot              = AtomicReference(initial)
