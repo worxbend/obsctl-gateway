@@ -194,7 +194,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `kernel/`.
   - Accept: Loading with a type that is not a case class fails loudly. A malformed fingerprint at `clients[1].certificates[0]` fails with an error that names that path.
   - Verify: `./mill kernel.test`.
-- [ ] **T1.2 OBS handshake protocol** (M)
+- [x] **T1.2 OBS handshake protocol** (M)
   - Do: `Hello`, `Identify`, `Identified` types with codecs over `WireMessage`; `PasswordVerifier` (salt, challenge, derived secret, constant-time check); close-code enum; the client handshake fixtures of SPEC 10.
   - Read: SPEC 4.2 rules 3–4, 4.7 (Protocol library), 5 (Password), 10 (fixtures), F2, F3, F13.
   - Depends: T1.1.
