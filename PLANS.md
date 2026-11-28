@@ -1,6 +1,6 @@
 # Plan: obsctl-gateway
 
-**Status: approved 2026-11-28. Current phase: 0.**
+**Status: approved 2026-11-28. Current phase: 1.**
 
 [GOALS.md](GOALS.md) says why; [SPEC.md](SPEC.md) says what. This file says in which order, and how
 agents work it. Task ids, spec section numbers (`SPEC 4.2`), findings (`F5`), decisions (`D6`), risks
@@ -174,7 +174,7 @@ Sizes: S = 1–2 files, M = 3–5 files. Every task is also done only when the t
   - Owns: the remote.
   - Accept: the remote `main` equals the local one.
 
-- [ ] **CP0** — owner checkpoint. The owner reads `docs/checkpoints/CP0.md` and the five spike notes, decides the one open point in the report, and enables the update tool if needed. The spec and plan already carry the spike results. On approval the orchestrator deletes the spike modules (keeping `docs/spikes/`).
+- [x] **CP0** — owner checkpoint, approved 2026-11-28 ("publish" and "resume"). The owner reads `docs/checkpoints/CP0.md` and the five spike notes, decides the one open point in the report, and enables the update tool if needed. The spec and plan already carry the spike results. On approval the orchestrator deletes the spike modules (keeping `docs/spikes/`).
 
 ### Phase 1: Walking skeleton
 

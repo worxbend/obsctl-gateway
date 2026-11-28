@@ -11,7 +11,7 @@ pinned certificate in both directions.
  ┌────────────┐  ws / wss    ┌──────────────────┐    wss     ┌─────────┐   ws      ┌────────────┐
  │ OBSCTL     │ ───────────▶ │  obsctl-gateway  │ ◀───────── │  agent  │ ────────▶ │ OBS Studio │
  │ clients    │  OBS WS 5.x  │  relay           │  outbound  │ daemon  │ 127.0.0.1 │ websocket  │
- └────────────┘              └──────────────────┘  tunnel    └─────────┘  :4455     └────────────┘
+ └────────────┘              └──────────────────┘  tunnel    └─────────┘  :4455    └────────────┘
 ```
 
 ## State
