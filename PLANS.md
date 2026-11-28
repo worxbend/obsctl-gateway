@@ -95,7 +95,7 @@ Parallel lanes, as they follow from `Depends` and `Owns`:
 
 - Phase 0: after T0.0, together: T0.2, T0.3, T0.4, T0.5. Then T0.6 and T0.7 (both need the T0.3 note). T0.1 follows T0.8.
 - Phase 1: T1.1 → (T1.2 ∥ T1.4 ∥ T1.13) → (T1.3 ∥ T1.6 ∥ T1.14) → relay lane T1.7 → T1.10 → T1.11 ∥ agent lane T1.5 → T1.8 → T1.9; then T1.12.
-- Phase 2: T2.1 → T2.2 → (T2.3 ∥ T2.4) → T2.5 → T2.6 → T2.7. T3.1 and T3.2 may run alongside.
+- Phase 2: T2.8 → T2.1 → T2.2 → (T2.3 ∥ T2.4) → T2.5 → T2.6 → T2.7. T3.1 and T3.2 may run alongside.
 - Phase 3: relay lane T3.3 → T3.4 → T3.5 ∥ agent lane T3.6 → T3.7 → T3.8.
 - Phase 4: (T4.1 ∥ T4.3) → T4.2 → (T4.4 ∥ T4.5).
 - Phase 5: T5.1, T5.2, T5.3 and T5.5 together; T5.4 and T5.6 after the deployment.
@@ -251,7 +251,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Accept: against a scripted relay and `FakeObsServer`, `AgentHello` carries the real OBS versions; with OBS down it says unreachable. The example file of SPEC 4.5 loads; an unknown key fails with its name.
   - Verify: `./mill agent.test`.
 - [ ] **T1.9 Agent: sessions** (M)
-  - Do: on `OpenSession`, open OBS, then the data channel with the session header, then send `SessionReady`; on failure `SessionFailed`; on `CancelSession` close; bridge frames both ways.
+  - Do: the three findings the T1.8 reviewer left (`GatewayDialer.dial` takes request headers, which the data channel needs for `X-Obsctl-Session`; `GatewayFrameSink.closed` names the link that closed, and `RelayControl` clears its channel only if it still holds that link; a binary frame from OBS closes the OBS connection with 1008, a code the JDK client can send); on `OpenSession`, open OBS, then the data channel with the session header, then send `SessionReady`; on failure `SessionFailed`; on `CancelSession` close; bridge frames both ways.
   - Read: SPEC 4.2 rules 5–8, 4.3 (rules 1–4).
   - Depends: T1.8.
   - Owns: `agent/`.
@@ -265,7 +265,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Accept: state-machine unit tests cover every transition and every close code of rule 4. Each client fixture, with `authentication` computed for the live challenge, is accepted (S2, first sentence). An upgrade while the agent is offline gets 503. No `Sec-WebSocket-Protocol` header is sent.
   - Verify: `./mill relay.test`.
 - [ ] **T1.11 Relay: session pairing** (M)
-  - Do: after Identify, send `OpenSession`; the data route (the session header must name a waiting session, the fingerprint must be the agent's); pair the sockets; on `SessionReady` send Identified, then release buffered frames; pass frames through in both directions; close both sides when either closes.
+  - Do: the findings the T1.10 reviewer left (an upstream that finishes opening after its session was closed is closed, not leaked; `ClientSession` gains the way for the upstream to deliver frames and OBS's close code to the client; a request that offers `obswebsocket.json` together with `obswebsocket.msgpack` is accepted, SPEC 4.2 rule 2); after Identify, send `OpenSession`; the data route (the session header must name a waiting session, the fingerprint must be the agent's); pair the sockets; on `SessionReady` send Identified, then release buffered frames; pass frames through in both directions; close both sides when either closes.
   - Read: SPEC 4.2 rules 5–9, 4.3 (rules 2–4), the T0.5 note.
   - Depends: T1.10.
   - Owns: `relay/`.
@@ -283,10 +283,17 @@ One client session over the plain door, from a real client library to a fake OBS
 
 ### Phase 2: Robust data plane
 
+- [ ] **T2.8 Shared command-line helpers** (S)
+  - Do: move what the relay and the agent now hold as copies into the kernel: the stop signal and the check for unknown options and extra arguments. No behaviour changes.
+  - Read: SPEC 4.7.
+  - Depends: CP1.
+  - Owns: `kernel/`, `relay/`, `agent/`.
+  - Accept: one implementation of each in the kernel, used by both executables; every existing test of `relay` and `agent` passes unchanged.
+  - Verify: `./mill kernel.test + relay.test + agent.test`.
 - [ ] **T2.1 Close propagation** (M)
   - Do: SPEC 4.2 rule 8, except the two certificate removals and the plain-door switch.
   - Read: SPEC 4.2 rule 8, S2, S4.
-  - Depends: T1.12.
+  - Depends: T1.12, T2.8.
   - Owns: `relay/`, `agent/`, `e2e/`.
   - Accept: an OBS close code reaches the client unchanged, including 4008 after a second Identify (S2). An OBS connection lost without a close frame closes the client with 1012. A client close ends the OBS connection. Losing the control channel closes every session with 1012.
   - Verify: `./mill e2e.test`.
@@ -413,7 +420,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Accept: S15 with the linux/amd64 image locally and with the linux/arm64 image on an arm64 CI runner. The rotation script completes S13 against the Compose stack and stops before touching the edge when the `trust_ack` line is missing.
   - Verify: `OBSCTL_SLOW=1 OBSCTL_STACK_ADDRESS=<address> ./mill e2e.test`; link to the arm64 CI run.
 - [ ] **T4.3 Agent release** (M)
-  - Do: native images built in CI on Linux x86_64 and macOS arm64 runners; a systemd user unit and a launchd agent; an example `config.yml`.
+  - Do: the agent's version comes from the build, replacing the constant in `AgentRelease`; native images built in CI on Linux x86_64 and macOS arm64 runners; a systemd user unit and a launchd agent; an example `config.yml`.
   - Read: SPEC 4.5, 6, S14, the T0.7 note.
   - Depends: CP3.
   - Owns: `agent/package.mill`, `deploy/agent/`, `.github/workflows/agent.yml`.
