@@ -229,7 +229,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `agent/`.
   - Accept: against `FakeObsServer` it returns the negotiated version. A wrong local password yields `ObsAuthFailed`. An unreachable OBS yields `ObsUnreachable` within the timeout. Frames written to the pipe arrive unchanged. An Identify without `eventSubscriptions` stays without it.
   - Verify: `./mill agent.test`.
-- [ ] **T1.6 Relay: configuration and trust** (M)
+- [x] **T1.6 Relay: configuration and trust** (M)
   - Do: the configuration snapshot for every key of `relay.yml`; its validation (one role per fingerprint, password length, known keys), with `Seq` for every list because the loader does not check the elements of a `Set`; `TrustRegistry`; `Main` with the `check` command; the `Design` that later tasks extend.
   - Read: SPEC 4.4, 4.5, 4.7, 5 (Password).
   - Depends: T1.1, T1.13.
