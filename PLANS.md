@@ -94,7 +94,7 @@ The run also stops when no task is ready.
 Parallel lanes, as they follow from `Depends` and `Owns`:
 
 - Phase 0: after T0.0, together: T0.2, T0.3, T0.4, T0.5. Then T0.6 and T0.7 (both need the T0.3 note). T0.1 follows T0.8.
-- Phase 1: T1.1 → (T1.2 ∥ T1.4 ∥ T1.13) → relay lane T1.6 → T1.7 → T1.10 → T1.11 ∥ agent lane T1.3 → T1.5 → T1.8 → T1.9; then T1.12.
+- Phase 1: T1.1 → (T1.2 ∥ T1.4 ∥ T1.13) → (T1.3 ∥ T1.6 ∥ T1.14) → relay lane T1.7 → T1.10 → T1.11 ∥ agent lane T1.5 → T1.8 → T1.9; then T1.12.
 - Phase 2: T2.1 → T2.2 → (T2.3 ∥ T2.4) → T2.5 → T2.6 → T2.7. T3.1 and T3.2 may run alongside.
 - Phase 3: relay lane T3.3 → T3.4 → T3.5 ∥ agent lane T3.6 → T3.7 → T3.8.
 - Phase 4: (T4.1 ∥ T4.3) → T4.2 → (T4.4 ∥ T4.5).
@@ -215,6 +215,13 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `protocol/tunnel/`.
   - Accept: every message round-trips, with and without its optional fields. An unknown message type is a decode error value, not an exception.
   - Verify: `./mill protocol.tunnel.test`.
+- [ ] **T1.14 Protocol hardening** (M)
+  - Do: what the reviewers of T1.2 and T1.4 left open, and one spec correction. In `protocol.obs`: the close codes of malformed frames as amended in SPEC 4.2 rule 4 (4006 for a missing or non-numeric `op`, 4003 for a missing `d`, 4004 for a `d` that is not an object); `Identify` never prints its `authentication`; `obsStudioVersion` in Hello is optional when decoding; the public-API test walks sub-packages. In `protocol.tunnel`: a `limits` value that is zero or negative is a decode error; a deeply nested frame comes back as a decode error value, not a `StackOverflowError`; the codec's comment names the coercions Uni performs.
+  - Read: SPEC 4.2 rule 4, 4.3, 5 (Logging).
+  - Depends: T1.2, T1.4.
+  - Owns: `protocol/obs/`, `protocol/tunnel/`.
+  - Accept: each malformed frame of SPEC 4.2 rule 4 maps to its amended close code. Printing an `Identify` shows no authentication value. A `limits` with a zero or negative value fails to decode. A frame nested 100,000 levels deep returns a decode error. Nothing public is renamed or removed.
+  - Verify: `./mill protocol.obs.test + protocol.tunnel.test`.
 - [ ] **T1.5 Agent: OBS connector** (M)
   - Do: open an OBS connection for given session parameters with the local OBS password, complete the handshake, and expose the connection as a frame pipe; a one-shot OBS probe that returns `ObsStatus`.
   - Read: SPEC 4.2 rules 5–6, 4.3 (rules 1, 4, 5), 4.7, F3.
@@ -223,7 +230,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Accept: against `FakeObsServer` it returns the negotiated version. A wrong local password yields `ObsAuthFailed`. An unreachable OBS yields `ObsUnreachable` within the timeout. Frames written to the pipe arrive unchanged. An Identify without `eventSubscriptions` stays without it.
   - Verify: `./mill agent.test`.
 - [ ] **T1.6 Relay: configuration and trust** (M)
-  - Do: the configuration snapshot for every key of `relay.yml`; its validation (one role per fingerprint, password length, known keys); `TrustRegistry`; `Main` with the `check` command; the `Design` that later tasks extend.
+  - Do: the configuration snapshot for every key of `relay.yml`; its validation (one role per fingerprint, password length, known keys), with `Seq` for every list because the loader does not check the elements of a `Set`; `TrustRegistry`; `Main` with the `check` command; the `Design` that later tasks extend.
   - Read: SPEC 4.4, 4.5, 4.7, 5 (Password).
   - Depends: T1.1, T1.13.
   - Owns: `relay/`.
@@ -232,14 +239,14 @@ One client session over the plain door, from a real client library to a fake OBS
 - [ ] **T1.7 Relay: listeners and agent control route** (M)
   - Do: the `run` command; the two listeners on `listen.host`, accepting the `Host` values the edge passes on (F21); the control route on the TLS-side listener, which requires exactly one canonical fingerprint header belonging to the agent; presence of the one agent with its OBS status; `Welcome`.
   - Read: SPEC 4.1, 4.3, 4.4, the T0.5 note.
-  - Depends: T1.4, T1.6.
+  - Depends: T1.4, T1.6, T1.14.
   - Owns: `relay/`.
   - Accept: the agent fingerprint is accepted. A missing, malformed, duplicated or different fingerprint header is refused with 403 before the upgrade. The plain listener has no agent route. A second control channel replaces the first. Presence goes offline on disconnect.
   - Verify: `./mill relay.test`.
 - [ ] **T1.8 Agent: skeleton and control channel** (M)
   - Do: `Main` with `run`; the configuration of SPEC 4.5; the `GatewayDialer` port (no implementation ships yet: tests supply one that dials the relay's TLS-side listener and sets the edge's headers); the control channel with `AgentHello` filled from one OBS probe.
   - Read: SPEC 4.3, 4.5, 4.7.
-  - Depends: T1.4, T1.5.
+  - Depends: T1.4, T1.5, T1.14.
   - Owns: `agent/`.
   - Accept: against a scripted relay and `FakeObsServer`, `AgentHello` carries the real OBS versions; with OBS down it says unreachable. The example file of SPEC 4.5 loads; an unknown key fails with its name.
   - Verify: `./mill agent.test`.
@@ -253,7 +260,7 @@ One client session over the plain door, from a real client library to a fake OBS
 - [ ] **T1.10 Relay: client handshake** (M)
   - Do: on the plain door, the upgrade filter (503 when the agent or OBS is down, 400 for `obswebsocket.msgpack`), Hello on open, the handshake state machine, Identify verification.
   - Read: SPEC 4.2 rules 1–4, 4.7 (Session handshake), 5 (Password), 10 (fixtures), F2, F5, F7, the T0.5 note.
-  - Depends: T1.2, T1.7.
+  - Depends: T1.2, T1.7, T1.14.
   - Owns: `relay/`.
   - Accept: state-machine unit tests cover every transition and every close code of rule 4. Each client fixture, with `authentication` computed for the live challenge, is accepted (S2, first sentence). An upgrade while the agent is offline gets 503. No `Sec-WebSocket-Protocol` header is sent.
   - Verify: `./mill relay.test`.

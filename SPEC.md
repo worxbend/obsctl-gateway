@@ -112,7 +112,7 @@ Rules:
 1. **Two doors.** The plain door serves `ws://` clients, who prove themselves with the password only. The TLS door serves `wss://` clients, who must present a certificate whose fingerprint is listed under `clients` and then also pass the password handshake. The plain door can be switched off.
 2. **Refuse before upgrading.** The upgrade filter answers before the WebSocket exists: certificate missing or not registered 403 (TLS door); address not allowed 403; address locked out 429; agent offline, OBS unreachable or session limit reached 503 (F5); a request for `obswebsocket.msgpack` 400. Lockout and the address allow-list apply to the client route only, never to the agent routes.
 3. **Hello at once.** `obsStudioVersion`, `obsWebSocketVersion` and `rpcVersion` come from the agent's last OBS status report (F3, F7). The challenge is new for every connection.
-4. **Identify.** Before Identified the client may send exactly one Identify. A frame that is not JSON or lacks `op` or `d` closes with 4002; an `op` other than 1 closes with 4007; a missing `rpcVersion` closes with 4003; a field of the wrong type closes with 4004; an `rpcVersion` other than 1 closes with 4010; a wrong `authentication` closes with 4009, and only that counts toward lockout. No Identify within the timeout closes with 1008. `authentication` may be absent, `null` or a string; `eventSubscriptions` may be absent.
+4. **Identify.** Before Identified the client may send exactly one Identify. The codes are the ones OBS itself uses: a frame that is not a JSON object closes with 4002; a missing or non-numeric `op` closes with 4006; a missing `d` closes with 4003 and a `d` that is not an object with 4004; an `op` other than 1 closes with 4007; a missing `rpcVersion` closes with 4003; a field of the wrong type closes with 4004; an `rpcVersion` other than 1 closes with 4010; a wrong `authentication` closes with 4009, and only that counts toward lockout. No Identify within the timeout closes with 1008. `authentication` may be absent, `null` or a string; `eventSubscriptions` may be absent.
 5. **OBS only after authentication.** The upstream OBS session is opened only for an authenticated client. The agent identifies to OBS with the client's `rpcVersion` and `eventSubscriptions` and the OBS password it holds.
 6. **Opaque after Identified.** The relay and the agent do not parse later frames. Request ids, batches, Reidentify, `eventIntent` and status codes pass byte-for-byte (F4).
 7. **One session, one OBS connection, one data channel.** A slow consumer blocks only its own session; a session that exceeds its buffer limit, or whose write stalls for `write_timeout_ms`, is ended with 1013 (a peer that has stopped reading sees only the connection drop, F19), and a message over the size limit closes its session with 1009. A session counts toward `max_sessions` from the 101 response until its socket closes; it is pending until Identified.
@@ -146,6 +146,10 @@ Control messages, protocol version 1:
 | relay → agent | `TrustUpdate` | `gatewayCertificates` (the complete pin set the agent must hold) |
 | relay → agent | `HeartbeatAck` | — |
 | relay → agent | `Shutdown` | `reason` (`Draining`) |
+
+An absent optional field may be written as `null` or left out; a reader treats both as absent. `Welcome.limits`
+carries `pingIntervalMs`, `sessionOpenTimeoutMs` and `maxMessageBytes`, taken from the relay's `limits`; each must
+be positive.
 
 Rules both sides rely on:
 
