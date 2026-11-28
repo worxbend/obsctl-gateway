@@ -250,7 +250,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `agent/`.
   - Accept: against a scripted relay and `FakeObsServer`, `AgentHello` carries the real OBS versions; with OBS down it says unreachable. The example file of SPEC 4.5 loads; an unknown key fails with its name.
   - Verify: `./mill agent.test`.
-- [ ] **T1.9 Agent: sessions** (M)
+- [x] **T1.9 Agent: sessions** (M)
   - Do: the three findings the T1.8 reviewer left (`GatewayDialer.dial` takes request headers, which the data channel needs for `X-Obsctl-Session`; `GatewayFrameSink.closed` names the link that closed, and `RelayControl` clears its channel only if it still holds that link; a binary frame from OBS closes the OBS connection with 1008, a code the JDK client can send); on `OpenSession`, open OBS, then the data channel with the session header, then send `SessionReady`; on failure `SessionFailed`; on `CancelSession` close; bridge frames both ways.
   - Read: SPEC 4.2 rules 5–8, 4.3 (rules 1–4).
   - Depends: T1.8.

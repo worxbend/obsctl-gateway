@@ -6,11 +6,23 @@ import wvlet.uni.http.{Http, HttpServer, WebSocketContext, WebSocketHandler}
 
 final case class Closed(code: Int, reason: String)
 
-/** The relay's control route, speaking `ControlCodec`: it records what the agent sends, and sends only what a test
-  * tells it to. One agent at a time.
+/** The relay's control and data routes: it records what the agent sends, and sends only what a test tells it to. One
+  * agent at a time, with any number of data channels.
   */
-final class ScriptedRelay private (server: HttpServer, recorder: ScriptedRelay.Recorder) extends AutoCloseable:
+final class ScriptedRelay private (
+  server:       HttpServer,
+  recorder:     ScriptedRelay.Recorder,
+  dataChannels: LinkedBlockingQueue[ScriptedDataChannel],
+) extends AutoCloseable:
   def port: Int = server.localPort
+
+  /** The next data channel the agent asked for, in the order of their upgrade requests. */
+  def nextDataChannel(): ScriptedDataChannel =
+    Option(dataChannels.poll(ScriptedRelay.TimeoutMillis, TimeUnit.MILLISECONDS))
+      .getOrElse(throw AssertionError("the agent opened no data channel"))
+
+  /** No data channel is waiting to be taken by `nextDataChannel`. */
+  def hasNoNewDataChannel: Boolean = dataChannels.isEmpty
 
   def nextMessage(): AgentMessage =
     val text = Option(recorder.texts.poll(ScriptedRelay.TimeoutMillis, TimeUnit.MILLISECONDS))
@@ -34,18 +46,24 @@ final class ScriptedRelay private (server: HttpServer, recorder: ScriptedRelay.R
     recorder.opened.get(ScriptedRelay.TimeoutMillis, TimeUnit.MILLISECONDS)
 
 object ScriptedRelay:
-  private val TimeoutMillis = 5000L
+  private[agent] val TimeoutMillis = 5000L
 
   def start(): ScriptedRelay =
-    val recorder = Recorder()
-    val server   = Http.server
+    val recorder     = Recorder()
+    val dataChannels = LinkedBlockingQueue[ScriptedDataChannel]()
+    val server       = Http.server
       .withName("scripted-relay")
       .withHost("127.0.0.1")
       .withPort(0)
       .withShutdownTimeoutMillis(0)
       .withWebSocketRoute(TunnelProtocol.Routes.Control)(_ => recorder)
+      .withWebSocketRoute(TunnelProtocol.Routes.Data) { upgrade =>
+        val channel = ScriptedDataChannel(upgrade = upgrade)
+        dataChannels.put(channel)
+        channel
+      }
       .start()
-    ScriptedRelay(server = server, recorder = recorder)
+    ScriptedRelay(server = server, recorder = recorder, dataChannels = dataChannels)
 
   final private class Recorder extends WebSocketHandler:
     val opened: CompletableFuture[WebSocketContext] = CompletableFuture()

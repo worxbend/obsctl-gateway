@@ -1,6 +1,6 @@
 package com.worxbend.obsctl.agent.adapter
 
-import com.worxbend.obsctl.agent.domain.ObsFrameSink
+import com.worxbend.obsctl.agent.domain.{AgentCloseCode, ObsFrameSink}
 import com.worxbend.obsctl.protocol.tunnel.SessionFailure
 import java.util.concurrent.{CompletableFuture, TimeoutException, TimeUnit}
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
@@ -54,7 +54,8 @@ final private[adapter] class ObsSocket[A](firstStep: String => HandshakeStep[A],
         case HandshakeStep.Failed(failure) => fail(failure = failure)
 
   override def onBinaryMessage(ctx: WebSocketContext, message: Array[Byte]): Unit =
-    if established.get() then close(code = UnsupportedData, reason = "text frames only")
+    // 1008, not 1003: the JDK client cannot send 1003.
+    if established.get() then close(code = AgentCloseCode.Refused, reason = "text frames only")
     else fail(failure                    = SessionFailure.ObsRejected)
 
   override def onClose(ctx: WebSocketContext, statusCode: Int, reason: String): Unit =
@@ -69,6 +70,5 @@ final private[adapter] class ObsSocket[A](firstStep: String => HandshakeStep[A],
     if reported.compareAndSet(false, true) then sink.closed(code = code, reason = reason)
 
 private object ObsSocket:
-  private val NormalClosure   = 1000
-  private val UnsupportedData = 1003
-  private val Abandoned       = "handshake ended"
+  private val NormalClosure = 1000
+  private val Abandoned     = "handshake ended"

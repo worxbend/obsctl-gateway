@@ -1,12 +1,32 @@
 package com.worxbend.obsctl.agent.application
 
-import com.worxbend.obsctl.agent.{AgentDesign, Closed, LoopbackGatewayDialer, ScriptedRelay}
-import com.worxbend.obsctl.agent.AgentConfigFixture.{config, fingerprint, AgentText, GatewayText, ObsPassword}
-import com.worxbend.obsctl.agent.domain.{AgentRelease, GatewayUnreachable}
+import com.worxbend.obsctl.agent.{AgentTestDesign, Closed, LoopbackGatewayDialer, ScriptedRelay}
+import com.worxbend.obsctl.agent.AgentConfigFixture.{fingerprint, AgentText, GatewayText, ObsPassword}
+import com.worxbend.obsctl.agent.domain.{
+  AgentRelease,
+  GatewayDialer,
+  GatewayFrameSink,
+  GatewayLink,
+  GatewayUnreachable,
+  ObsConnector,
+  ObsFrameSink,
+  ObsPipe,
+  ObsSessionRequest,
+}
 import com.worxbend.obsctl.kernel.Sensitive
-import com.worxbend.obsctl.protocol.tunnel.{AgentMessage, Limits, ObsStatus, RelayMessage, TunnelProtocol}
+import com.worxbend.obsctl.protocol.tunnel.{
+  AgentMessage,
+  Limits,
+  ObsStatus,
+  RelayMessage,
+  SessionFailure,
+  TunnelProtocol,
+}
 import com.worxbend.obsctl.testkit.{FakeObsServer, FakeObsSettings}
 import java.net.ServerSocket
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicReference
+import scala.jdk.CollectionConverters.*
 import scala.util.Using
 import wvlet.uni.test.*
 
@@ -32,7 +52,7 @@ class RelayControlTest extends UniTest:
   /** The agent's design with OBS at `obsUrl`, dialing the relay at `relayPort`. */
   private def withControl[A](obsUrl: String, relayPort: Int)(body: RelayControl => A): A =
     val dialer = LoopbackGatewayDialer(port = relayPort, certificate = AgentText)
-    AgentDesign.of(config = config(obsUrl = obsUrl), gateway = dialer).run((control: RelayControl) => body(control))
+    AgentTestDesign.of(obsUrl = obsUrl, gateway = dialer).run((control: RelayControl) => body(control))
 
   /** Connects the agent to a fresh scripted relay with OBS at `obsUrl`, and hands both on. */
   private def withConnected[A](obsUrl: String)(body: (ScriptedRelay, RelayControl) => A): A =
@@ -41,6 +61,9 @@ class RelayControlTest extends UniTest:
         control.connect().fold(unreachable => fail(unreachable.detail), _ => body(relay, control))
       }
     }
+
+  private def stubControl(gateway: StubDialer): RelayControl =
+    RelayControl(obs = DownObs, gateway = gateway, sessions = AgentSessions(obs = DownObs, gateway = gateway))
 
   private def eventually(condition: => Boolean): Boolean =
     val deadline = System.nanoTime() + 5_000_000_000L
@@ -119,9 +142,66 @@ class RelayControlTest extends UniTest:
       case other                            => fail(s"expected the relay to be unreachable, got $other")
   }
 
+  test("the close of a replaced control channel leaves the newer channel in place") {
+    val gateway = StubDialer()
+    val control = stubControl(gateway = gateway)
+    control.connect(): Unit
+    control.connect(): Unit
+    val (replaced, current) = (gateway.links(0), gateway.links(1))
+    gateway.sink.closed(link = replaced, code = 1000, reason = "replaced")
+    control.disconnect()
+    current.closeCodes shouldBe Vector(1001)
+    replaced.closeCodes shouldBe Vector.empty
+  }
+
+  test("the close of the current control channel clears it") {
+    val gateway = StubDialer()
+    val control = stubControl(gateway = gateway)
+    control.connect(): Unit
+    gateway.sink.closed(link = gateway.links(0), code = 1000, reason = "relay left")
+    control.disconnect()
+    gateway.links(0).closeCodes shouldBe Vector.empty
+  }
+
   test("shutting the design down closes the control channel with 1001") {
     Using.resource(ScriptedRelay.start()) { relay =>
       withControl(obsUrl = s"ws://127.0.0.1:${closedPort()}", relayPort = relay.port)(_.connect()): Unit
       relay.awaitClose() shouldBe Closed(code = 1001, reason = "agent stopping")
     }
   }
+
+/** An OBS that is never reachable; sessions are not opened in these tests. */
+private object DownObs extends ObsConnector:
+  def open(request: ObsSessionRequest, sink: ObsFrameSink): Either[SessionFailure, ObsPipe] =
+    Left(SessionFailure.ObsUnreachable)
+
+  def probe(): ObsStatus =
+    ObsStatus(reachable = false, obsStudioVersion = None, obsWebSocketVersion = None, rpcVersion = None)
+
+/** Hands out a new link for every dial and keeps the sink of the last one, so a test can play the connection. */
+final private class StubDialer extends GatewayDialer:
+  private val opened   = CopyOnWriteArrayList[StubLink]()
+  private val lastSink = AtomicReference[Option[GatewayFrameSink]](None)
+
+  def links: Vector[StubLink] = opened.asScala.toVector
+
+  def sink: GatewayFrameSink = lastSink.get().getOrElse(throw AssertionError("nothing was dialed"))
+
+  def dial(
+    route:   String,
+    headers: Map[String, String],
+    sink:    GatewayFrameSink,
+  ): Either[GatewayUnreachable, GatewayLink] =
+    val link = StubLink()
+    opened.add(link): Unit
+    lastSink.set(Some(sink))
+    Right(link)
+
+final private class StubLink extends GatewayLink:
+  private val codes = CopyOnWriteArrayList[Int]()
+
+  def closeCodes: Vector[Int] = codes.asScala.toVector
+
+  def send(frame: String): Unit = ()
+
+  def close(code: Int, reason: String): Unit = codes.add(code): Unit

@@ -2,7 +2,7 @@ package com.worxbend.obsctl.agent.adapter
 
 import com.worxbend.obsctl.agent.domain.{ObsFrameSink, ObsPipe, ObsSessionRequest}
 import com.worxbend.obsctl.kernel.Sensitive
-import com.worxbend.obsctl.protocol.obs.{HandshakeCodec, Hello, Identify}
+import com.worxbend.obsctl.protocol.obs.{HandshakeCodec, Hello, Identified, Identify}
 import com.worxbend.obsctl.protocol.tunnel.{ObsStatus, SessionFailure}
 import com.worxbend.obsctl.testkit.{FakeObsServer, FakeObsSettings}
 import java.net.{ServerSocket, Socket}
@@ -17,10 +17,11 @@ class UniObsConnectorTest extends UniTest:
   private val password      = Sensitive("local-obs-password")
   private val protectedFake = FakeObsSettings.withPassword(password = password)
   private val obsctlRequest = ObsSessionRequest(rpcVersion = 1, eventSubscriptions = Some(65615L))
-  private val timeout       = 2.seconds
-  private val shortTimeout  = 300.millis
-  private val waitMillis    = 5000L
-  private val slackMillis   = 500L
+  // Room for a first handshake in a cold JVM while the other suites run; no test waits this one out.
+  private val timeout      = 5.seconds
+  private val shortTimeout = 300.millis
+  private val waitMillis   = 5000L
+  private val slackMillis  = 500L
 
   /** Timing assertions run only when asked for (SPEC 10). */
   private val slowTestsEnabled = sys.env.get("OBSCTL_SLOW").contains("1")
@@ -56,6 +57,23 @@ class UniObsConnectorTest extends UniTest:
   private def withLeavingObs[A](body: Int => A): A =
     withScriptedObs(handler = new WebSocketHandler:
       override def onOpen(ctx: WebSocketContext): Unit = ctx.close(1001, "going away"))(body)
+
+  /** Identifies a client without a password, then sends a binary frame; completes `closed` with the close code. */
+  private def withBinaryObs[A](closed: CompletableFuture[Int])(body: Int => A): A =
+    withScriptedObs(handler = new WebSocketHandler:
+      override def onOpen(ctx: WebSocketContext): Unit =
+        ctx.send(
+          HandshakeCodec.encodeHello(
+            Hello(obsStudioVersion = "31.1.2", obsWebSocketVersion = "5.6.3", rpcVersion = 1, authentication = None)
+          )
+        )
+
+      override def onTextMessage(ctx: WebSocketContext, message: String): Unit =
+        ctx.send(HandshakeCodec.encodeIdentified(Identified(negotiatedRpcVersion = 1)))
+        ctx.send(Array[Byte](1, 2, 3))
+
+      override def onClose(ctx: WebSocketContext, statusCode: Int, reason: String): Unit =
+        closed.complete(statusCode): Unit)(body)
 
   private def withScriptedObs[A](handler: WebSocketHandler)(body: Int => A): A =
     val server = Http.server
@@ -195,6 +213,18 @@ class UniObsConnectorTest extends UniTest:
       opened(fake = fake, request = obsctlRequest, sink = sink): Unit
       fake.closeConnections(code = 4011, reason = "forced")
       sink.awaitClosed().code shouldBe 4011
+    }
+  }
+
+  test("a binary frame from OBS closes the OBS connection with 1008, a code the JDK client can send") {
+    val closed = CompletableFuture[Int]()
+    withBinaryObs(closed = closed) { port =>
+      val sink = RecordingSink()
+      connector(url = s"ws://127.0.0.1:${port}", secret = password, timeout = timeout)
+        .open(request = obsctlRequest, sink = sink)
+        .isRight shouldBe true
+      sink.awaitClosed().code shouldBe 1008
+      closed.get(waitMillis, TimeUnit.MILLISECONDS) shouldBe 1008
     }
   }
 

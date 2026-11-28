@@ -1,0 +1,263 @@
+package com.worxbend.obsctl.agent.application
+
+import com.worxbend.obsctl.agent.{AgentTestDesign, Closed, LoopbackGatewayDialer, ScriptedDataChannel, ScriptedRelay}
+import com.worxbend.obsctl.agent.AgentConfigFixture.{AgentText, ObsPassword}
+import com.worxbend.obsctl.agent.adapter.{RecordingSink, UniObsConnector}
+import com.worxbend.obsctl.agent.domain.{GatewayDialer, GatewayFrameSink, GatewayLink, GatewayUnreachable}
+import com.worxbend.obsctl.agent.domain.ObsSessionRequest
+import com.worxbend.obsctl.kernel.Sensitive
+import com.worxbend.obsctl.protocol.obs.HandshakeCodec
+import com.worxbend.obsctl.protocol.tunnel.{AgentMessage, RelayMessage, SessionFailure, SessionId, TunnelProtocol}
+import com.worxbend.obsctl.testkit.{FakeObsServer, FakeObsSettings}
+import java.net.ServerSocket
+import scala.concurrent.duration.DurationInt
+import scala.util.Using
+import wvlet.uni.test.*
+
+class AgentSessionsTest extends UniTest:
+  private val protectedObs = FakeObsSettings.withPassword(password = Sensitive(ObsPassword))
+
+  /** obsctl's mask (F1): general, config, scenes, inputs, outputs and vendor events; scenes is bit 2. */
+  private val obsctlSubscriptions = 65615
+  private val scenesIntent        = 4L
+
+  private val firstSession  = sessionId(number = 1)
+  private val secondSession = sessionId(number = 2)
+
+  private val getVersion = """{ "op":6,"d":{"requestType":"GetVersion",  "requestId":"übung-1","extra":1.50} }"""
+
+  private def sessionId(number: Int): SessionId =
+    SessionId.parse(text = f"$number%032x").getOrElse(throw IllegalArgumentException("not a session id"))
+
+  private def openSession(sessionId: SessionId): RelayMessage =
+    RelayMessage.OpenSession(sessionId = sessionId, rpcVersion = 1, eventSubscriptions = Some(obsctlSubscriptions))
+
+  /** A port nothing listens on. */
+  private def closedPort(): Int = Using.resource(ServerSocket(0))(_.getLocalPort)
+
+  private def withFakeObs[A](settings: FakeObsSettings)(body: FakeObsServer => A): A =
+    Using.resource(FakeObsServer.start(settings = settings))(body)
+
+  /** The agent, with OBS at `obsUrl`, connected to a fresh scripted relay whose `AgentHello` is already read. */
+  private def withAgent[A](obsUrl: String)(body: ScriptedRelay => A): A =
+    Using.resource(ScriptedRelay.start()) { relay =>
+      val gateway = LoopbackGatewayDialer(port = relay.port, certificate = AgentText)
+      withAgentOn(relay = relay, obsUrl = obsUrl, gateway = gateway)(body(relay))
+    }
+
+  private def withAgentOn[A](relay: ScriptedRelay, obsUrl: String, gateway: GatewayDialer)(body: => A): A =
+    AgentTestDesign.of(obsUrl = obsUrl, gateway = gateway).run { (control: RelayControl) =>
+      control.connect().fold(unreachable => fail(unreachable.detail), _ => relay.nextMessage()): Unit
+      body
+    }
+
+  /** Opens `sessionId` and returns its data channel once the agent said `SessionReady`. */
+  private def bridged(relay: ScriptedRelay, sessionId: SessionId): ScriptedDataChannel =
+    relay.send(message = openSession(sessionId = sessionId))
+    relay.nextMessage() shouldBe AgentMessage.SessionReady(sessionId = sessionId, negotiatedRpcVersion = 1)
+    relay.nextDataChannel()
+
+  private def eventually(condition: => Boolean): Boolean =
+    val deadline = System.nanoTime() + 5_000_000_000L
+    while !condition && System.nanoTime() < deadline do Thread.sleep(10)
+    condition
+
+  test("frames from the relay reach OBS unchanged") {
+    withFakeObs(settings = protectedObs) { fake =>
+      withAgent(obsUrl = fake.url) { relay =>
+        bridged(relay = relay, sessionId = firstSession).send(text = getVersion)
+        eventually(fake.received.exists(_.text == getVersion)) shouldBe true
+      }
+    }
+  }
+
+  test("frames from OBS reach the relay unchanged, and OBS's Hello and Identified are not forwarded") {
+    withFakeObs(settings = protectedObs) { fake =>
+      withAgent(obsUrl = fake.url) { relay =>
+        val channel = bridged(relay = relay, sessionId = firstSession)
+        // A client of its own sees the frames exactly as OBS sends them.
+        val direct  = RecordingSink()
+        val request = ObsSessionRequest(rpcVersion = 1, eventSubscriptions = Some(obsctlSubscriptions.toLong))
+        UniObsConnector(url = fake.url, password = Sensitive(ObsPassword), timeout = 5.seconds)
+          .open(request = request, sink = direct)
+          .fold(failure => fail(s"the direct client could not open: $failure"), _.send(frame = getVersion))
+        channel.send(text = getVersion)
+        // Hello and Identified would have come first.
+        channel.nextFrame() shouldBe direct.nextFrame()
+        val event = """{"sceneName":"Zürich"}"""
+        fake.emit(eventType = "CurrentProgramSceneChanged", eventIntent = scenesIntent, eventData = event) shouldBe 2
+        channel.nextFrame() shouldBe direct.nextFrame()
+      }
+    }
+  }
+
+  test("SessionReady comes after the data channel is open, which names the session") {
+    withFakeObs(settings = protectedObs) { fake =>
+      withAgent(obsUrl = fake.url) { relay =>
+        relay.send(message = openSession(sessionId = firstSession))
+        val ready = relay.nextMessage()
+        // The scripted relay records a data channel at its upgrade request, before the agent's dial can return.
+        relay.hasNoNewDataChannel shouldBe false
+        ready shouldBe AgentMessage.SessionReady(sessionId = firstSession, negotiatedRpcVersion = 1)
+        val channel = relay.nextDataChannel()
+        channel.sessionHeader shouldBe Some(firstSession.text)
+        channel.certificateHeader shouldBe Some(AgentText)
+      }
+    }
+  }
+
+  test("an Identify without eventSubscriptions stays without it towards OBS") {
+    withFakeObs(settings = protectedObs) { fake =>
+      withAgent(obsUrl = fake.url) { relay =>
+        relay.send(message =
+          RelayMessage.OpenSession(sessionId = firstSession, rpcVersion = 1, eventSubscriptions = None)
+        )
+        relay.nextMessage() shouldBe AgentMessage.SessionReady(sessionId = firstSession, negotiatedRpcVersion = 1)
+        val identify = fake.received.map(_.text).headOption.getOrElse(fail("OBS received no Identify"))
+        identify shouldNotContain "eventSubscriptions"
+        HandshakeCodec.decodeIdentify(identify).map(_.eventSubscriptions) shouldBe Right(None)
+      }
+    }
+  }
+
+  test("a wrong local OBS password reports ObsAuthFailed and opens no data channel") {
+    withFakeObs(settings = FakeObsSettings.withPassword(password = Sensitive("another-obs-password"))) { fake =>
+      withAgent(obsUrl = fake.url) { relay =>
+        relay.send(message = openSession(sessionId = firstSession))
+        relay.nextMessage() shouldBe
+          AgentMessage.SessionFailed(sessionId = firstSession, reason = SessionFailure.ObsAuthFailed)
+        relay.hasNoNewDataChannel shouldBe true
+      }
+    }
+  }
+
+  test("an OBS that cannot be reached reports ObsUnreachable") {
+    withAgent(obsUrl = s"ws://127.0.0.1:${closedPort()}") { relay =>
+      relay.send(message = openSession(sessionId = firstSession))
+      relay.nextMessage() shouldBe
+        AgentMessage.SessionFailed(sessionId = firstSession, reason = SessionFailure.ObsUnreachable)
+    }
+  }
+
+  test("an rpcVersion OBS refuses reports ObsRejected") {
+    withFakeObs(settings = protectedObs) { fake =>
+      withAgent(obsUrl = fake.url) { relay =>
+        relay.send(message =
+          RelayMessage.OpenSession(sessionId = firstSession, rpcVersion = 2, eventSubscriptions = None)
+        )
+        relay.nextMessage() shouldBe
+          AgentMessage.SessionFailed(sessionId = firstSession, reason = SessionFailure.ObsRejected)
+      }
+    }
+  }
+
+  test("a data channel that cannot be opened reports Internal and closes the OBS connection") {
+    withFakeObs(settings = protectedObs) { fake =>
+      Using.resource(ScriptedRelay.start()) { relay =>
+        val gateway = ControlOnlyDialer(control = LoopbackGatewayDialer(port = relay.port, certificate = AgentText))
+        withAgentOn(relay = relay, obsUrl = fake.url, gateway = gateway) {
+          relay.send(message = openSession(sessionId = firstSession))
+          relay.nextMessage() shouldBe
+            AgentMessage.SessionFailed(sessionId = firstSession, reason = SessionFailure.Internal)
+          eventually(fake.openConnections == 0) shouldBe true
+        }
+      }
+    }
+  }
+
+  test("CancelSession closes the OBS connection and the data channel") {
+    withFakeObs(settings = protectedObs) { fake =>
+      withAgent(obsUrl = fake.url) { relay =>
+        val channel = bridged(relay = relay, sessionId = firstSession)
+        eventually(fake.identifiedConnections == 1) shouldBe true
+        relay.send(message = RelayMessage.CancelSession(sessionId = firstSession))
+        eventually(fake.openConnections == 0) shouldBe true
+        channel.awaitClose() shouldBe Closed(code = 1000, reason = "session cancelled")
+      }
+    }
+  }
+
+  test("an OBS close ends the data channel with OBS's close code") {
+    withFakeObs(settings = protectedObs) { fake =>
+      withAgent(obsUrl = fake.url) { relay =>
+        val channel = bridged(relay = relay, sessionId = firstSession)
+        fake.closeConnections(code = 4011, reason = "forced")
+        channel.awaitClose() shouldBe Closed(code = 4011, reason = "forced")
+      }
+    }
+  }
+
+  test("an OBS that drops the connection ends the data channel with 1001, which the client can send") {
+    withFakeObs(settings = protectedObs) { fake =>
+      withAgent(obsUrl = fake.url) { relay =>
+        val channel = bridged(relay = relay, sessionId = firstSession)
+        fake.kill()
+        channel.awaitClose().code shouldBe 1001
+      }
+    }
+  }
+
+  test("a closed data channel ends the OBS connection") {
+    withFakeObs(settings = protectedObs) { fake =>
+      withAgent(obsUrl = fake.url) { relay =>
+        val channel = bridged(relay = relay, sessionId = firstSession)
+        eventually(fake.identifiedConnections == 1) shouldBe true
+        channel.close(code = 1000, reason = "client left")
+        eventually(fake.openConnections == 0) shouldBe true
+      }
+    }
+  }
+
+  test("a binary frame on the data channel closes both sides with 1008") {
+    withFakeObs(settings = protectedObs) { fake =>
+      withAgent(obsUrl = fake.url) { relay =>
+        val channel = bridged(relay = relay, sessionId = firstSession)
+        channel.sendBinary(bytes = Array[Byte](1, 2, 3))
+        channel.awaitClose().code shouldBe 1008
+        eventually(fake.openConnections == 0) shouldBe true
+      }
+    }
+  }
+
+  test("two sessions run side by side, each on its own OBS connection, and one ending leaves the other") {
+    withFakeObs(settings = protectedObs) { fake =>
+      withAgent(obsUrl = fake.url) { relay =>
+        relay.send(message = openSession(sessionId = firstSession))
+        relay.send(message = openSession(sessionId = secondSession))
+        Set(relay.nextMessage(), relay.nextMessage()) shouldBe Set(
+          AgentMessage.SessionReady(sessionId = firstSession, negotiatedRpcVersion  = 1),
+          AgentMessage.SessionReady(sessionId = secondSession, negotiatedRpcVersion = 1),
+        )
+        val channels = Seq(relay.nextDataChannel(), relay.nextDataChannel()).map(c => c.sessionHeader -> c).toMap
+        eventually(fake.identifiedConnections == 2) shouldBe true
+        channels(Some(firstSession.text)).close(code = 1000, reason = "client left")
+        eventually(fake.openConnections == 1) shouldBe true
+        val survivor = channels(Some(secondSession.text))
+        survivor.send(text = getVersion)
+        survivor.nextFrame() shouldContain "\"requestId\":\"übung-1\""
+      }
+    }
+  }
+
+  test("shutting the agent down closes its sessions with 1001") {
+    withFakeObs(settings = protectedObs) { fake =>
+      Using.resource(ScriptedRelay.start()) { relay =>
+        val gateway = LoopbackGatewayDialer(port = relay.port, certificate = AgentText)
+        val channel = withAgentOn(relay = relay, obsUrl = fake.url, gateway = gateway) {
+          bridged(relay = relay, sessionId = firstSession)
+        }
+        channel.awaitClose().code shouldBe 1001
+        eventually(fake.openConnections == 0) shouldBe true
+      }
+    }
+  }
+
+/** Dials the control channel through `control` and refuses every data channel, as a relay without the route would. */
+final private class ControlOnlyDialer(control: GatewayDialer) extends GatewayDialer:
+  def dial(
+    route:   String,
+    headers: Map[String, String],
+    sink:    GatewayFrameSink,
+  ): Either[GatewayUnreachable, GatewayLink] =
+    if route == TunnelProtocol.Routes.Data then Left(GatewayUnreachable(detail = "no data route"))
+    else control.dial(route = route, headers = headers, sink = sink)
