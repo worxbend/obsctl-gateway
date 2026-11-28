@@ -1,0 +1,16 @@
+package build.spikes.t04
+
+import mill.*
+import mill.scalalib.*
+
+/** Spike T0.4: a Ktor client on the OkHttp engine that requests a subprotocol,
+  * against a Uni server.
+  */
+object `package` extends build.ObsctlScalaModule {
+  // Spike-only pin, latest stable on Maven Central on 2026-11-28. SceneDeck Android builds with Ktor 3.6.0.
+  val ktorVersion = "3.6.2"
+
+  def mvnDeps = super.mvnDeps() ++ Seq(
+    mvn"io.ktor:ktor-client-okhttp-jvm:$ktorVersion"
+  )
+}

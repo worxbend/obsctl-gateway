@@ -139,7 +139,7 @@ Sizes: S = 1–2 files, M = 3–5 files. Every task is also done only when the t
   - Owns: `spikes/t03/`, `docs/spikes/T0.3.md`.
   - Accept: the note answers (a)–(d) with the commands run and their output, embeds the working code and Caddyfile, and names the fallback for any "no".
   - Verify: `./mill spikes.t03.run`.
-- [ ] **T0.4 Spike: subprotocol request** (S)
+- [x] **T0.4 Spike: subprotocol request** (S)
   - Do: answer (a) a Ktor client on the OkHttp engine that requests `obswebsocket.json` connects to a Uni server that does not echo it; (b) if not, the edge adding the response header only when it was requested fixes it without affecting a client that requested nothing.
   - Read: F2, R2.
   - Depends: T0.0.
