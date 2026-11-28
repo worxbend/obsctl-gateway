@@ -223,10 +223,10 @@ One client session over the plain door, from a real client library to a fake OBS
   - Accept: each malformed frame of SPEC 4.2 rule 4 maps to its amended close code. Printing an `Identify` shows no authentication value. A `limits` with a zero or negative value fails to decode. A frame nested 100,000 levels deep returns a decode error. Nothing public is renamed or removed.
   - Verify: `./mill protocol.obs.test + protocol.tunnel.test`.
 - [ ] **T1.5 Agent: OBS connector** (M)
-  - Do: open an OBS connection for given session parameters with the local OBS password, complete the handshake, and expose the connection as a frame pipe; a one-shot OBS probe that returns `ObsStatus`.
+  - Do: open an OBS connection for given session parameters with the local OBS password, complete the handshake, and expose the connection as a frame pipe; a one-shot OBS probe that returns `ObsStatus` (an empty `obsStudioVersion` in Hello, `Hello.UnknownObsStudioVersion`, becomes an absent one). In `testkit`, the two fidelity findings the T1.3 reviewer left: the fake checks the password before `rpcVersion`, and after Identified it closes a frame without an integer `op` with 4006, both as OBS does.
   - Read: SPEC 4.2 rules 5–6, 4.3 (rules 1, 4, 5), 4.7, F3.
-  - Depends: T1.2, T1.3.
-  - Owns: `agent/`.
+  - Depends: T1.2, T1.3, T1.14.
+  - Owns: `agent/`, `testkit/`.
   - Accept: against `FakeObsServer` it returns the negotiated version. A wrong local password yields `ObsAuthFailed`. An unreachable OBS yields `ObsUnreachable` within the timeout. Frames written to the pipe arrive unchanged. An Identify without `eventSubscriptions` stays without it.
   - Verify: `./mill agent.test`.
 - [x] **T1.6 Relay: configuration and trust** (M)
@@ -237,7 +237,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Accept: the example file of SPEC 4.5 loads. A fingerprint with two roles, a password under 16 characters and an unknown key each fail `check` with a message naming the problem. `TrustRegistry` answers client, agent or none.
   - Verify: `./mill relay.test`.
 - [ ] **T1.7 Relay: listeners and agent control route** (M)
-  - Do: the `run` command; the two listeners on `listen.host`, accepting the `Host` values the edge passes on (F21); the control route on the TLS-side listener, which requires exactly one canonical fingerprint header belonging to the agent; presence of the one agent with its OBS status; `Welcome`.
+  - Do: the four findings the T1.6 reviewer left (an unknown option or extra argument is a usage error, exit 2; so is no argument at all; a blank `listen.host` is refused; an address block with host bits set is refused); the `run` command; the two listeners on `listen.host`, accepting the `Host` values the edge passes on (F21); the control route on the TLS-side listener, which requires exactly one canonical fingerprint header belonging to the agent; presence of the one agent with its OBS status; `Welcome`.
   - Read: SPEC 4.1, 4.3, 4.4, the T0.5 note.
   - Depends: T1.4, T1.6, T1.14.
   - Owns: `relay/`.
