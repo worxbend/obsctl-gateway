@@ -244,7 +244,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Accept: the agent fingerprint is accepted. A missing, malformed, duplicated or different fingerprint header is refused with 403 before the upgrade. The plain listener has no agent route. A second control channel replaces the first. Presence goes offline on disconnect.
   - Verify: `./mill relay.test`.
 - [ ] **T1.8 Agent: skeleton and control channel** (M)
-  - Do: `Main` with `run`; the configuration of SPEC 4.5; the `GatewayDialer` port (no implementation ships yet: tests supply one that dials the relay's TLS-side listener and sets the edge's headers); the control channel with `AgentHello` filled from one OBS probe.
+  - Do: the two findings the T1.5 reviewer left (the `ObsFrameSink` comment says which thread calls `closed` and that frames may follow it; an OBS close with 1001 during the handshake counts as `ObsUnreachable`); `Main` with `run`; the configuration of SPEC 4.5; the `GatewayDialer` port (no implementation ships yet: tests supply one that dials the relay's TLS-side listener and sets the edge's headers); the control channel with `AgentHello` filled from one OBS probe.
   - Read: SPEC 4.3, 4.5, 4.7.
   - Depends: T1.4, T1.5, T1.14.
   - Owns: `agent/`.
@@ -258,7 +258,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Accept: against a scripted relay and `FakeObsServer`, frames flow both ways unchanged and OBS's `Hello` and `Identified` are not forwarded. `SessionReady` comes after the data channel is open. A failed OBS open reports the right reason. `CancelSession` closes the OBS connection.
   - Verify: `./mill agent.test`.
 - [ ] **T1.10 Relay: client handshake** (M)
-  - Do: on the plain door, the upgrade filter (503 when the agent or OBS is down, 400 for `obswebsocket.msgpack`), Hello on open, the handshake state machine, Identify verification.
+  - Do: the three findings the T1.7 reviewer left (a listener that cannot bind ends `run` with one line naming host and port and its own exit code; the start line names the ports instead of printing a case class; the comment in `AgentControl` names T3.4 for `TrustAck`); on the plain door, the upgrade filter (503 when the agent or OBS is down, 400 for `obswebsocket.msgpack`), Hello on open, the handshake state machine, Identify verification.
   - Read: SPEC 4.2 rules 1–4, 4.7 (Session handshake), 5 (Password), 10 (fixtures), F2, F5, F7, the T0.5 note.
   - Depends: T1.2, T1.7, T1.14.
   - Owns: `relay/`.

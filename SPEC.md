@@ -160,6 +160,7 @@ Rules both sides rely on:
 5. At connect the agent probes OBS once, so that `AgentHello.obs` is filled.
 6. The agent applies a pin set from `Welcome` or `TrustUpdate` only if it is not empty and contains the fingerprint of the certificate on the connection that delivered it. Otherwise it keeps its own set, logs the refusal, and answers `TrustAck` with the set it holds.
 7. Liveness of the control channel is ours, not Uni's (F20). The agent sends `Heartbeat` every `ping_interval_ms` (it learns the value from `Welcome.limits`) and the relay answers `HeartbeatAck`. After three intervals without an answer the agent treats the relay as lost, closes its channels and reconnects. After three intervals without a `Heartbeat` the relay treats the agent as lost and closes its sessions with 1012.
+8. The relay answers `AgentHello` with `Welcome`; the agent counts as online from then on. A control frame the relay cannot read, a binary frame, a message before `AgentHello`, and an `AgentHello` with another `protocolVersion` close the channel with 1002. A control channel replaced by a newer one is closed with 1000.
 
 One data channel per session, not one multiplexed socket: Uni's server writes are blocking and have no
 backpressure API (F10), so separate sockets give per-session TCP backpressure and no head-of-line
@@ -179,7 +180,7 @@ jitter.
 - **Fingerprint.** SHA-256 over the DER certificate. Canonical text: `sha256:` followed by 64 lower-case hex digits. Files and commands also accept upper case and `:` separators and normalise them.
 - **Certificate header.** The edge does not judge certificates. It requires one, which proves the caller holds the private key, and sets `X-Obsctl-Client-Cert` to the canonical fingerprint, replacing any value the caller sent. On the TLS-side listener the relay requires exactly one value of that form; anything else is 403. The relay decides by its lists.
 - **Address header.** On both doors the edge sets `X-Obsctl-Client-Addr` to the caller's IP address, replacing any value the caller sent, and removes `X-Forwarded-For`. Lockout and the allow-list use it. Without the header the caller is keyed as `direct`, and is refused with 403 when `allowed_addresses` is not empty.
-- Both relay listeners are reachable only from the edge, on the private container network. The plain listener never reads the certificate header and has no agent routes.
+- Both relay listeners are reachable only from the edge, on the private container network. The plain listener never reads the certificate header and has no agent routes. The relay does not check the `Host` header, because the edge passes on the public address the caller used (F21).
 - A fingerprint has exactly one holder: the relay (`gateway_certificates`), the agent, or one named client. A fingerprint listed for two holders, and two clients with the same name, are configuration errors.
 - **Health.** `GET /healthz` on the TLS-side listener needs no fingerprint and answers 200 while every enabled listener is up. The edge answers `/healthz` with 404 on both doors and never forwards it.
 - **Edge settings found by the spikes (F17, F22).** The TLS door sets `strict_sni_host insecure_off`, because clients dial an IP address and send no server name. The edge runs with its admin API off, reloads on `SIGUSR1`, and has the certificate directory mounted, not single files.
