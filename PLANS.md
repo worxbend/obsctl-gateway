@@ -222,7 +222,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `protocol/obs/`, `protocol/tunnel/`.
   - Accept: each malformed frame of SPEC 4.2 rule 4 maps to its amended close code. Printing an `Identify` shows no authentication value. A `limits` with a zero or negative value fails to decode. A frame nested 100,000 levels deep returns a decode error. Nothing public is renamed or removed.
   - Verify: `./mill protocol.obs.test + protocol.tunnel.test`.
-- [ ] **T1.5 Agent: OBS connector** (M)
+- [x] **T1.5 Agent: OBS connector** (M)
   - Do: open an OBS connection for given session parameters with the local OBS password, complete the handshake, and expose the connection as a frame pipe; a one-shot OBS probe that returns `ObsStatus` (an empty `obsStudioVersion` in Hello, `Hello.UnknownObsStudioVersion`, becomes an absent one). In `testkit`, the two fidelity findings the T1.3 reviewer left: the fake checks the password before `rpcVersion`, and after Identified it closes a frame without an integer `op` with 4006, both as OBS does.
   - Read: SPEC 4.2 rules 5–6, 4.3 (rules 1, 4, 5), 4.7, F3.
   - Depends: T1.2, T1.3, T1.14.

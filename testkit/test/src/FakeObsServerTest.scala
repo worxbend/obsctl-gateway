@@ -223,6 +223,35 @@ class FakeObsServerTest extends UniTest:
     }
   }
 
+  test("a wrong password is closed with 4009 even when rpcVersion is also wrong, as OBS checks the password first") {
+    withFake(settings = protectedFake) { fake =>
+      val client = RecordingClient.connect(url = fake.url)
+      client.nextText(): Unit
+      client.send(HandshakeCodec.encodeIdentify(Identify(
+        rpcVersion         = 2,
+        authentication     = Some("wrong"),
+        eventSubscriptions = None,
+      )))
+      client.awaitClose().code shouldBe ObsCloseCode.AuthenticationFailed.code
+    }
+  }
+
+  test("after Identified a frame without an op is closed with 4006, as OBS does") {
+    withFake(settings = FakeObsSettings.noPassword) { fake =>
+      val client = identified(fake = fake, eventSubscriptions = None)
+      client.send("""{"d":{"requestType":"GetVersion","requestId":"1"}}""")
+      client.awaitClose().code shouldBe ObsCloseCode.UnknownOpCode.code
+    }
+  }
+
+  test("after Identified a frame whose op is not an integer is closed with 4006, as OBS does") {
+    withFake(settings = FakeObsSettings.noPassword) { fake =>
+      val client = identified(fake = fake, eventSubscriptions = None)
+      client.send("""{"op":"6","d":{"requestType":"GetVersion","requestId":"1"}}""")
+      client.awaitClose().code shouldBe ObsCloseCode.UnknownOpCode.code
+    }
+  }
+
   test("closeConnections closes every connection with the forced code") {
     withFake(settings = FakeObsSettings.noPassword) { fake =>
       val first  = identified(fake = fake, eventSubscriptions = None)

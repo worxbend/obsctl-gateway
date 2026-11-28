@@ -25,13 +25,13 @@ private[testkit] object FakeObsWire:
         case _                   => Left(DecodeError.Malformed)
     catch case _: JSONParseException => Left(DecodeError.Malformed)
 
-  /** A missing or non-integer `op` is `Malformed`; its close code is whatever `DecodeError.closeCode` says. */
+  /** A missing or non-integer `op` is `InvalidOpCode`, which OBS closes with 4006 also after Identified. */
   def envelope(text: String): Either[DecodeError, Envelope] =
     for
       message <- parseObject(text = text)
       op      <- message.get("op") match
               case Some(JSONLong(op)) => Right(op)
-              case _                  => Left(DecodeError.Malformed)
+              case _                  => Left(DecodeError.InvalidOpCode)
       data <- message.get("d") match
                 case Some(data: JSONObject) => Right(data)
                 case Some(_)                => Left(DecodeError.WrongFieldType(name = "d"))

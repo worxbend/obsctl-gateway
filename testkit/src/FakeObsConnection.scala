@@ -58,11 +58,12 @@ final private[testkit] class FakeObsConnection(
   private def identify(text: String): Either[Refusal, String] =
     HandshakeCodec.decodeIdentify(text).left.map(refusal).flatMap(admit)
 
+  /** The password before `rpcVersion`, in the order OBS checks them. */
   private def admit(identify: Identify): Either[Refusal, String] =
-    if identify.rpcVersion != RpcVersion then
-      Left(Refusal(code = ObsCloseCode.UnsupportedRpcVersion.code, reason = "Invalid `rpcVersion`."))
-    else if !isPasswordAccepted(identify = identify) then
+    if !isPasswordAccepted(identify = identify) then
       Left(Refusal(code = ObsCloseCode.AuthenticationFailed.code, reason = "Authentication failed."))
+    else if identify.rpcVersion != RpcVersion then
+      Left(Refusal(code = ObsCloseCode.UnsupportedRpcVersion.code, reason = "Invalid `rpcVersion`."))
     else
       phase.set(Phase.Serving(eventSubscriptions = identify.eventSubscriptions.getOrElse(AllLowVolumeEvents)))
       Right(identified)
@@ -77,7 +78,7 @@ final private[testkit] class FakeObsConnection(
       case ReidentifyOp               => reidentify(data = envelope.data)
       case FakeObsWire.RequestOp      => request(data = envelope.data)
       case FakeObsWire.RequestBatchOp => batch(data = envelope.data)
-      case _                          => Left(Refusal(code = UnknownOpCode, reason = "Unknown OpCode"))
+      case _ => Left(Refusal(code = ObsCloseCode.UnknownOpCode.code, reason = "Unknown OpCode"))
 
   /** An absent `eventSubscriptions` keeps the current subscriptions. */
   private def reidentify(data: JSONObject): Either[Refusal, String] =
@@ -152,9 +153,6 @@ object FakeObsConnection:
   /** OBS's `EventSubscription::All`, its default when Identify has no `eventSubscriptions`; excludes high-volume events.
     */
   private val AllLowVolumeEvents = 2047L
-
-  /** obs-websocket `UnknownOpCode`, which `ObsCloseCode` does not name yet. */
-  private val UnknownOpCode = 4006
 
   private val AlreadyIdentified = Refusal(
     code   = ObsCloseCode.AlreadyIdentified.code,
