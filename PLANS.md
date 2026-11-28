@@ -153,7 +153,7 @@ Sizes: S = 1–2 files, M = 3–5 files. Every task is also done only when the t
   - Owns: `spikes/t05/`, `docs/spikes/T0.5.md`.
   - Accept: the note answers (a)–(k), each with a test or program embedded in the note.
   - Verify: `./mill spikes.t05.test`.
-- [ ] **T0.6 Spike: Caddy reload and forwarding** (S) — needs Docker
+- [x] **T0.6 Spike: Caddy reload and forwarding** (S) — needs Docker
   - Do: answer (a) after the certificate files are replaced, a reload makes new handshakes get the new certificate; (b) whether open WebSockets survive the reload; (c) a plain HTTP site forwards WebSocket upgrades, sets `X-Obsctl-Client-Addr` to the socket address, and a caller-sent `X-Obsctl-Client-Addr`, `X-Obsctl-Client-Cert` or `X-Forwarded-For` does not reach the relay; (d) the Caddyfile for both doors of SPEC 4.4, with `/healthz` not forwarded.
   - Read: SPEC 4.4, 4.6, R7, the T0.3 note.
   - Depends: T0.3.
