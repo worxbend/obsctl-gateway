@@ -60,13 +60,19 @@ source (`wvlet/uni` at `3ed052d`), all read on 2026-11-28. "Spike" means it was 
 | F7 | obsctl waits 2.5 s for Hello and for Identified; obs-stats allows 3 s for the whole handshake; SceneDeck retires its socket after one 10 s request timeout. | Hello is sent at once from cached OBS status; opening the upstream session has a 2 s budget. |
 | F8 | No client sends pings; obsctl and obs-stats do not detect half-open sockets. | The relay pings clients and the agent. |
 | F9 | Every client subscribes to `InputVolumeMeters` (about 20 per second). The largest payloads are screenshots up to 2 MiB (SceneDeck Android). | Bounded buffering per session; message limit 4 MiB by default. |
-| F10 | Uni WebSocket server: exact-path routes; a per-route filter can reject an upgrade; the handler gets the upgrade `Request`; close codes 1000–4999 work; no subprotocol echo; no TLS; no backpressure API. The built-in JVM server uses one virtual thread per connection and a blocking `send`. | TLS at a reverse proxy. A blocking send gives per-session backpressure if each session has its own sockets. |
+| F10 | Uni WebSocket server: exact-path routes; a per-route filter can reject an upgrade; the handler gets the upgrade `Request`; close codes 1000–4999 work; no subprotocol echo; no TLS; no backpressure API. The built-in JVM server uses one virtual thread per connection and a blocking `send`. | TLS at a reverse proxy. A blocking send gives per-session backpressure on the relay's server sockets if each session has its own sockets (the client side differs: F19). |
 | F11 | Uni's `WebSocketRelay` dials an upstream URL itself and cannot attach to a socket the server already accepted. | The session bridge is our own code. |
 | F12 | Uni's Scala Native WebSocket client: `ws://` only, no DNS, 1 MB frames. | The agent is JVM code. Spike: a Uni WebSocket server and client ran as a 36 MB GraalVM native image with no extra configuration. |
 | F13 | `com.worxbend::obs-websocket-client-protocol:0.3.0` (Maven Central, JVM) has `WireMessage`, `Protocol.decode/encode`, enums and a tested `Authentication.compute`. It has no server handshake and no published fake OBS. | Reuse it behind our own handshake types; write the server handshake and a fake OBS here. |
 | F14 | Uni has no TLS and no certificate or crypto helpers. It reads YAML into case classes (`YAML.fromYaml`) and can edit a YAML document in place (`YAML.parseDocument`). Its client offers no way to set a trust store and, from its source, creates one shared HTTP client. | Caddy terminates TLS. Fingerprints, pinning and key loading use the JDK. The agent sets the JVM default `SSLContext` once, with a trust manager that reads the current pin set at every handshake (R6). |
 | F15 | Spike: Mill 1.4.0 with Scala 3.10.1 on Temurin 27 and `-release:25` compiles and runs the Uni server and client; UniTest runs under Mill. The coursier JVM index has no GraalVM beyond the 25 line. | The build skeleton is verified. Bytecode stays at level 25 so the agent's native image can use the shared modules. |
 | F16 | Spike: three Uni servers ran in one process on different ports; stopping one left the others serving. | The relay can run its two listeners in one process. |
+| F17 | Spikes T0.3 and T0.7: Caddy can require a client certificate without verifying a chain and forwards `sha256:` plus its fingerprint in a header that replaces caller-sent values. With client authentication on, Caddy answers 421 to clients that dial an IP address unless `strict_sni_host insecure_off` is set. Uni's JVM client connects by IP with a PKCS#12 identity and a pin set installed through the default `SSLContext`; the trust manager must extend `X509ExtendedTrustManager`; Uni creates one shared HTTP client at its first connection. The same works in a GraalVM native image on Linux x86_64 with no extra flag. | The trust model of D5 and D6 works as designed. The agent installs the default `SSLContext` once, before its first connection, and changes pins inside the trust manager. macOS arm64, and refusing a removed pin when the server resumes TLS sessions, are still to be shown. |
+| F18 | Spike T0.4: a Ktor client on OkHttp (SceneDeck Android's stack) connects although Uni does not echo the requested subprotocol. | The edge needs no subprotocol rule. |
+| F19 | Spike T0.5: Uni's server ends a stalled write itself after `writeTimeoutMillis` (set only at start; default 30 s); the stalled peer sees the connection drop, not a close code. A `close` called while a `send` is blocked waits for that timeout. Uni's JVM client `send` never blocks: it queues up to 16 MiB and then aborts with 1013. | The relay sets the write timeout and closes a stalled session from a thread that may block. The agent bounds its own buffers; it cannot rely on a blocked send. |
+| F20 | Spike T0.5: Uni's server ping closes a silent peer with 1011 about three ping intervals after the peer's last frame or pong. Uni's client sends a close on a missed pong but does not tell its handler. | Liveness of the tunnel uses our own heartbeat messages (4.3). Dead clients are found by Uni's ping within four intervals. |
+| F21 | Spike T0.5: `YAML.fromYaml` ignores unknown keys. Editing a YAML document keeps comments but may change the layout of a list. A server bound to `127.0.0.1` answers 403 to another `Host`. Uni's own connection limit is set only at start. | The configuration loader checks keys itself. `max_sessions` is enforced in the upgrade filter. Behind the edge the relay binds `0.0.0.0`. |
+| F22 | Spike T0.6: with the admin API off, Caddy reloads on `SIGUSR1` and then serves replaced certificate files to new handshakes; it does not watch the files. Every reload closes all open WebSockets on both doors: the client sees 1001, the relay sees the connection drop. | Replacing the relay certificate reconnects the agent and every client once (4.6). Certificate directories are mounted, not single files. |
 
 ## 4. Architecture
 
@@ -109,7 +115,7 @@ Rules:
 4. **Identify.** Before Identified the client may send exactly one Identify. A frame that is not JSON or lacks `op` or `d` closes with 4002; an `op` other than 1 closes with 4007; a missing `rpcVersion` closes with 4003; a field of the wrong type closes with 4004; an `rpcVersion` other than 1 closes with 4010; a wrong `authentication` closes with 4009, and only that counts toward lockout. No Identify within the timeout closes with 1008. `authentication` may be absent, `null` or a string; `eventSubscriptions` may be absent.
 5. **OBS only after authentication.** The upstream OBS session is opened only for an authenticated client. The agent identifies to OBS with the client's `rpcVersion` and `eventSubscriptions` and the OBS password it holds.
 6. **Opaque after Identified.** The relay and the agent do not parse later frames. Request ids, batches, Reidentify, `eventIntent` and status codes pass byte-for-byte (F4).
-7. **One session, one OBS connection, one data channel.** A slow consumer blocks only its own session; a session that exceeds its buffer limit or stalls a write is closed with 1013, and a message over the size limit closes its session with 1009. A session counts toward `max_sessions` from the 101 response until its socket closes; it is pending until Identified.
+7. **One session, one OBS connection, one data channel.** A slow consumer blocks only its own session; a session that exceeds its buffer limit, or whose write stalls for `write_timeout_ms`, is ended with 1013 (a peer that has stopped reading sees only the connection drop, F19), and a message over the size limit closes its session with 1009. A session counts toward `max_sessions` from the 101 response until its socket closes; it is pending until Identified.
 8. **Closing.** An OBS close code is forwarded to the client unchanged; an OBS connection lost without a close frame closes the client with 1012. A client close ends the OBS connection. Loss of the agent's control channel and a relay shutdown close all sessions with 1012; switching the plain door off closes its sessions with 1012. Removing a client's certificate closes that client's sessions with 4011 within 5 s. Removing the agent's certificate closes its control and data channels with 1008 and all client sessions with 1012 within 5 s. The relay uses 4009, 4010 and 4011 only with their protocol meaning.
 9. **Late failure.** If the upstream session cannot be opened within the budget after a successful Identify, the client is closed with 1011. Rule 2 makes this rare.
 
@@ -133,10 +139,12 @@ Control messages, protocol version 1:
 | agent → relay | `SessionReady` | `sessionId`, `negotiatedRpcVersion` |
 | agent → relay | `SessionFailed` | `sessionId`, `reason` (`ObsUnreachable`, `ObsAuthFailed`, `ObsRejected`, `Timeout`, `Internal`) |
 | agent → relay | `TrustAck` | `gatewayCertificates` (the pin set the agent now holds) |
+| agent → relay | `Heartbeat` | — |
 | relay → agent | `Welcome` | `limits`, `gatewayCertificates` |
 | relay → agent | `OpenSession` | `sessionId` (128 random bits), `rpcVersion`, `eventSubscriptions` (optional) |
 | relay → agent | `CancelSession` | `sessionId` |
 | relay → agent | `TrustUpdate` | `gatewayCertificates` (the complete pin set the agent must hold) |
+| relay → agent | `HeartbeatAck` | — |
 | relay → agent | `Shutdown` | `reason` (`Draining`) |
 
 Rules both sides rely on:
@@ -147,6 +155,7 @@ Rules both sides rely on:
 4. If the client's Identify has no `eventSubscriptions`, `OpenSession` has none and the agent's Identify to OBS has none.
 5. At connect the agent probes OBS once, so that `AgentHello.obs` is filled.
 6. The agent applies a pin set from `Welcome` or `TrustUpdate` only if it is not empty and contains the fingerprint of the certificate on the connection that delivered it. Otherwise it keeps its own set, logs the refusal, and answers `TrustAck` with the set it holds.
+7. Liveness of the control channel is ours, not Uni's (F20). The agent sends `Heartbeat` every `ping_interval_ms` (it learns the value from `Welcome.limits`) and the relay answers `HeartbeatAck`. After three intervals without an answer the agent treats the relay as lost, closes its channels and reconnects. After three intervals without a `Heartbeat` the relay treats the agent as lost and closes its sessions with 1012.
 
 One data channel per session, not one multiplexed socket: Uni's server writes are blocking and have no
 backpressure API (F10), so separate sockets give per-session TCP backpressure and no head-of-line
@@ -165,10 +174,11 @@ jitter.
 
 - **Fingerprint.** SHA-256 over the DER certificate. Canonical text: `sha256:` followed by 64 lower-case hex digits. Files and commands also accept upper case and `:` separators and normalise them.
 - **Certificate header.** The edge does not judge certificates. It requires one, which proves the caller holds the private key, and sets `X-Obsctl-Client-Cert` to the canonical fingerprint, replacing any value the caller sent. On the TLS-side listener the relay requires exactly one value of that form; anything else is 403. The relay decides by its lists.
-- **Address header.** On both doors the edge sets `X-Obsctl-Client-Addr` to the caller's socket address, replacing any value the caller sent. Lockout and the allow-list use it. Without the header the caller is keyed as `direct`, and is refused with 403 when `allowed_addresses` is not empty.
+- **Address header.** On both doors the edge sets `X-Obsctl-Client-Addr` to the caller's IP address, replacing any value the caller sent, and removes `X-Forwarded-For`. Lockout and the allow-list use it. Without the header the caller is keyed as `direct`, and is refused with 403 when `allowed_addresses` is not empty.
 - Both relay listeners are reachable only from the edge, on the private container network. The plain listener never reads the certificate header and has no agent routes.
 - A fingerprint has exactly one role. The same fingerprint under both `agent` and `clients` is a configuration error.
-- **Health.** `GET /healthz` on the TLS-side listener needs no fingerprint and answers 200 while every enabled listener is up. The edge does not forward it.
+- **Health.** `GET /healthz` on the TLS-side listener needs no fingerprint and answers 200 while every enabled listener is up. The edge answers `/healthz` with 404 on both doors and never forwards it.
+- **Edge settings found by the spikes (F17, F22).** The TLS door sets `strict_sni_host insecure_off`, because clients dial an IP address and send no server name. The edge runs with its admin API off, reloads on `SIGUSR1`, and has the certificate directory mounted, not single files.
 
 Who pins what:
 
@@ -204,7 +214,8 @@ limits:
   max_message_bytes: 4194304
   identify_timeout_ms: 5000
   session_open_timeout_ms: 2000
-  ping_interval_ms: 20000
+  ping_interval_ms: 5000
+  write_timeout_ms: 5000
   shutdown_timeout_ms: 5000
 lockout: { failures: 5, window_s: 60, duration_s: 60 }
 ```
@@ -224,9 +235,9 @@ obs:
   password_env: OBS_WEBSOCKET_PASSWORD
 ```
 
-- Unknown keys and missing required keys are errors that name the key. Relative paths resolve against the directory of the configuration file.
+- Unknown keys and missing required keys are errors that name the key. `YAML.fromYaml` does not report unknown keys (F21), so the loader compares the parsed document with the configuration type itself. Relative paths resolve against the directory of the configuration file.
 - **Password file.** One trailing newline is stripped. A password shorter than 16 characters fails `check`, because a `ws://` handshake seen on the path allows offline guessing.
-- **Live reload.** The relay compares a content hash of `relay.yml` and the password file every second. A change is validated and then applied as a whole within 5 seconds, without a restart. An invalid file is rejected with a logged reason and the running configuration stays. Restart-only keys: `listen.host`, the two ports, `limits.max_message_bytes` and `limits.ping_interval_ms`; a change to one is logged as needing a restart. Setting `listen.plain.enabled: false` stops the plain listener and closes its sessions. The `cert` commands write a temporary file and rename it, so the Compose file mounts the configuration directory, not the single file.
+- **Live reload.** The relay compares a content hash of `relay.yml` and the password file every second. A change is validated and then applied as a whole within 5 seconds, without a restart. An invalid file is rejected with a logged reason and the running configuration stays. Restart-only keys: `listen.host`, the two ports, `limits.max_message_bytes`, `limits.ping_interval_ms` and `limits.write_timeout_ms`; a change to one is logged as needing a restart. Setting `listen.plain.enabled: false` stops the plain listener and closes its sessions. The `cert` commands write a temporary file and rename it, so the Compose file mounts the configuration directory, not the single file.
 - **Agent pin set.** The agent keeps the pin set it currently trusts in `trust.yml` beside its configuration, mode 0600, written by temporary file and rename. `gateway.certificates` only seeds it: when `trust.yml` exists it wins, and the agent logs a warning if the two differ. A `TrustUpdate` (rule 6 of 4.3) or the `trust` command replaces it. A running agent picks up a changed `trust.yml` within 5 seconds, and every TLS handshake checks the set as it is at that moment.
 
 Commands:
@@ -237,7 +248,7 @@ Commands:
 | | `check --config relay.yml` | Validates the file and prints what would be applied. |
 | | `fingerprint <cert.pem>` | Prints the fingerprint and expiry date of a certificate. |
 | | `cert list --config relay.yml` | Lists registered fingerprints by role and name. |
-| | `cert add --client NAME \| --agent \| --gateway <cert.pem> --config relay.yml` | Adds a fingerprint to the file, keeping comments and layout. |
+| | `cert add --client NAME \| --agent \| --gateway <cert.pem> --config relay.yml` | Adds a fingerprint to the file, keeping comments; the layout of the edited list may change. |
 | | `cert remove <fingerprint> --config relay.yml` | Removes it. |
 | `obsctl-agent` | `run --config config.yml` | Runs the agent. |
 | | `trust [--replace] <fingerprint> --config config.yml` | Adds a relay fingerprint to the agent's pin set, or replaces the set. |
@@ -251,7 +262,7 @@ Each procedure works because every trust list is a set and the relay reloads its
 | A client certificate | Create the new certificate. `cert add --client NAME new.pem`. Switch the client to it. `cert remove <old>`. | No downtime. |
 | Cut off a client | `cert remove <fingerprint>`. | Its sessions close with 4011 within 5 s; new attempts get 403. |
 | The agent certificate | Create it on the OBS host. `cert add --agent new.pem`. Point the agent at the new identity file and restart it. `cert remove <old>`. | One agent reconnect. |
-| The relay certificate, planned | Create it. `cert add --gateway new.pem`: the relay sends the agent a `TrustUpdate` and logs the `TrustAck` as one line, `trust_ack pins=<list>`. Give TLS clients the new fingerprint. Replace the edge's certificate files and reload the edge. `cert remove <old>`. | The agent follows by itself. |
+| The relay certificate, planned | Create it. `cert add --gateway new.pem`: the relay sends the agent a `TrustUpdate` and logs the `TrustAck` as one line, `trust_ack pins=<list>`. Give TLS clients the new fingerprint. Replace the edge's certificate files and reload the edge. `cert remove <old>`. | The reload closes every open session and the agent tunnel once (F22). The agent reconnects by itself; clients see 1001 and reconnect as they do after any drop. |
 | The relay certificate, after a key leak | As above, at once, but re-pin the agent by hand with `obsctl-agent trust --replace <new>`: a `TrustUpdate` sent over a channel protected by the leaked key cannot be trusted. | The agent is offline until re-pinned. |
 | The gateway password | Write the new password file. | New connections need the new password; open sessions stay. |
 
@@ -280,7 +291,7 @@ com.worxbend.obsctl.<relay|agent>
 | Protocol library | Wrapped in `protocol.obs` (anti-corruption layer). In main sources no other module imports `com.worxbend.obs.websocket.client` types; tests in `testkit` and `e2e` may use the client library. |
 | Configuration | An immutable snapshot value. Reload builds a new snapshot and swaps it; components read the current snapshot through a port. |
 | Trust decisions | One `TrustRegistry` built from the snapshot answers "which role, if any, has this fingerprint". Handlers never compare fingerprints themselves. |
-| Resilience | Bounded queues; a slow connection is closed, never buffered without limit; Uni `Retry` for the agent's reconnects. |
+| Resilience | Bounded queues; a slow connection is closed, never buffered without limit. The relay closes a stalled session from its own virtual thread, because `close` can wait for the write timeout (F19). The agent bounds what it queues towards the relay and OBS. Uni `Retry` for the agent's reconnects. |
 | Secrets | `Sensitive[A]` redacts in `toString`; passwords and private keys never reach logs, errors or frames. |
 
 ## 5. Security
@@ -476,12 +487,12 @@ ADR in `docs/decisions/` once approved.
 | Id | Risk | Impact | Mitigation |
 | --- | --- | --- | --- |
 | R1 | Plain `ws://` on the public internet until the clients have TLS. | A session can be read or altered on the path. | Section 5; client work in plan phase 6; then switch the plain door off. |
-| R2 | SceneDeck Android requests a subprotocol that Uni cannot echo. | Android may refuse the connection. | Spike T0.4. Fallback: the edge adds the response header when it was requested. |
+| R2 | Closed by spike T0.4 (F18): SceneDeck Android's stack connects without a subprotocol echo. | — | The owner's run of the real app at CP1 is the last check. |
 | R3 | Opening a session (a control message plus a new TLS data channel) takes longer than 2.5 s on a poor link. | obsctl and obs-stats time out and retry. | Measure in T2.7; keep a few data channels open in advance if needed. |
 | R4 | Uni is young ("packages move without deprecated aliases") and its newest releases are only on the vendor's repository. | Upgrade churn; the build depends on one host. | Pin the version; keep Uni types out of the domain layer; cache artifacts in CI. |
-| R5 | Uni has no backpressure API; meters arrive at 20 per second per client. | Memory growth or stalls with slow clients. | One socket pair per session, bounded buffers, close with 1013; soak test in T2.7. |
-| R6 | Not yet proven: Uni's WebSocket client with a client certificate and a pin set through the JVM default `SSLContext`, in a native image. | The agent cannot reach the relay securely. | Spikes T0.3 and T0.7. Fallbacks: the JDK WebSocket client behind the agent's tunnel port; a JAR with a runtime image instead of a native binary. |
-| R7 | Not yet proven: Caddy requiring a client certificate without verifying a chain, forwarding its fingerprint, and reloading a replaced certificate. | The trust model or rotation needs another edge. | Spikes T0.3 and T0.6. Fallback: another TLS front with the same two properties. |
+| R5 | Uni has no backpressure API; meters arrive at 20 per second per client; Uni's client queues up to 16 MiB instead of blocking (F19). | Memory growth or stalls with slow clients. | One socket pair per session; the relay's write timeout; explicit bounds in the agent; a slow session is closed; soak test in T2.7. |
+| R6 | Shown by spikes T0.3 and T0.7 on the JVM and in a native image on Linux x86_64 (F17). Still open: macOS arm64, and refusing a removed pin when the server resumes TLS sessions. | A removed relay pin could stay usable for one resumed session; the macOS binary could need flags. | T3.2 tests pin removal against a server that issues session tickets. T4.3 proves the macOS binary in CI. Fallback: the JDK WebSocket client behind `GatewayDialer`. |
+| R7 | Shown by spikes T0.3 and T0.6 (F17, F22), with one cost: a Caddy reload closes every open WebSocket. | Replacing the relay certificate reconnects everyone once. | Accepted in 4.6 unless the owner decides otherwise at CP0. Alternative: a TLS front that swaps certificates without closing connections (for example HAProxy), which would need its own spike. |
 | R8 | This repository is MIT. The reused protocol library's generated catalogue derives from a GPL-2.0 schema, and that repository's licence question is open. | A possible licence conflict in a distributed binary. | Settle it upstream before the first release. Fallback: our own codec for the three handshake messages, dropping the dependency. |
 | R9 | The fingerprint header is the whole trust decision on the TLS door. | Anyone who can reach the relay's listeners directly can claim any certificate. | The listeners bind to the private network only; the Compose file publishes only the edge; a stack test tries to bypass the edge. |
 | R10 | A relay certificate rotation after a key leak cannot use `TrustUpdate`. | The agent is cut off until re-pinned by hand. | Documented procedure; `obsctl-agent trust --replace`. |
@@ -496,7 +507,7 @@ ADR in `docs/decisions/` once approved.
 | S1 | `./mill e2e.test` passes a run where a real client library connects over the plain door through relay and agent to the fake OBS, authenticates with the gateway password, calls `GetVersion`, runs a RequestBatch, sends Reidentify and receives events. |
 | S2 | The handshake fixture of each of obsctl, obsctl-rs, obs-stats, SceneDeck and SceneDeck Android (section 10), with `authentication` computed for the live challenge, is accepted. A wrong password is closed with 4009. A second Identify sent after Identified reaches OBS, and OBS's 4008 close reaches the client. |
 | S3 | With the agent stopped, a client upgrade is refused with 503. When the agent returns, the next attempt succeeds with no operator action. |
-| S4 | Killing OBS closes each client with OBS's code or 1012 within 5 s. Killing the agent closes its sessions within two ping intervals. |
+| S4 | Killing OBS closes each client with OBS's code or 1012 within 5 s. Killing the agent closes its sessions within four ping intervals. |
 | S5 | On loopback the gateway adds less than 10 ms p95 to a request round trip, Hello leaves within 100 ms of the upgrade, and Identified follows Identify within 500 ms. |
 | S6 | Eight clients, each receiving 20 events per second, run for 30 minutes with flat memory and no dropped session. |
 | S7 | Five wrong passwords from one address lock that address out for the configured time. Other addresses are unaffected. |
@@ -505,7 +516,7 @@ ADR in `docs/decisions/` once approved.
 | S10 | Through the edge: only the registered agent certificate can open the agent routes; the agent refuses a relay certificate outside its pin set; a client certificate cannot open an agent route and the agent certificate cannot open a client session; a caller that reaches the relay around the edge gains nothing. |
 | S11 | With the plain door switched off, `ws://` is refused while `wss://` keeps working. |
 | S12 | Adding a client fingerprint and removing the old one takes effect within 5 s without a restart; sessions of the removed certificate close with 4011; an invalid configuration file is rejected and the running one stays. |
-| S13 | Planned relay certificate rotation: after `cert add --gateway`, the agent holds the new pin without anyone touching the OBS host; after the edge switches certificates the agent reconnects by itself. `obsctl-agent trust --replace` restores an agent that missed it. |
+| S13 | Planned relay certificate rotation: after `cert add --gateway`, the agent holds the new pin without anyone touching the OBS host. When the edge reloads with the new certificate, open sessions end with 1001 and the agent reconnects by itself. `obsctl-agent trust --replace` restores an agent that missed it. |
 | S14 | `./mill agent.nativeImage` produces one binary per target (Linux x86_64, macOS arm64) that runs on a clean host without a JDK. |
 | S15 | The gateway starts with one Compose command on a linux/arm64 host, and only the edge's ports are reachable from outside. |
 | S16 | Following only the README and the site, a newcomer deploys the relay, installs the agent, connects a client and rotates a certificate. Judged by the owner at checkpoint 5. |

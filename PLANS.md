@@ -1,6 +1,6 @@
 # Plan: obsctl-gateway
 
-**Status: approved 2026-11-28. Current phase: 0.**
+**Status: approved 2026-11-28. Current phase: 1.**
 
 [GOALS.md](GOALS.md) says why; [SPEC.md](SPEC.md) says what. This file says in which order, and how
 agents work it. Task ids, spec section numbers (`SPEC 4.2`), findings (`F5`), decisions (`D6`), risks
@@ -107,6 +107,7 @@ Parallel lanes, as they follow from `Depends` and `Owns`:
 - Spikes: Uni under Mill; a Uni WebSocket round trip with close code 4009, on the JVM and as a GraalVM native image; three Uni listeners in one process; the latest Scala and JDK with `-release:25`.
 - Build skeleton with every module of SPEC 8 wired, including test modules and the `spikes/` group file; the three gates pass. `LICENSE` (MIT). No application code.
 - An independent review of these documents; its 25 findings are applied.
+- Phase 0: decision records and all five spikes are merged on `phase-0`; their results are in SPEC 3 (F17–F22) and summarised in `docs/checkpoints/CP0.md`. The repository is published and CI runs (T0.8, T0.1).
 
 ## 4. Tasks
 
@@ -119,69 +120,68 @@ Sizes: S = 1–2 files, M = 3–5 files. Every task is also done only when the t
   - Depends: the owner's approval of the spec and this plan.
   - Owns: git history.
   - Accept: `git status` is clean and `phase-0` exists.
-- [ ] **T0.1 Conventions and CI** (M)
+- [x] **T0.1 Conventions and CI** (M)
   - Do: house scalafmt settings (120 columns, trailing commas); README skeleton; CI workflow running the three gates with `OBSCTL_SLOW=1`, Docker available and actions pinned by commit; configuration for automated dependency update pull requests from a tool that reads `build.mill`.
   - Read: SPEC 6, 7.
   - Depends: T0.8.
-  - Owns: `.scalafmt.conf`, `.github/`, `README.md`.
-  - Accept: CI is green on the pull request of this task. A mis-formatted file fails CI. The update tool's configuration is valid and its workflow completes one manual run; anything only the owner can enable is listed for checkpoint 0.
+  - Owns: `.scalafmt.conf`, `.github/`, `README.md`; formatting-only changes to existing build files if the new settings require them.
+  - Accept: CI is green on the pull request of this task (against `phase-0`). A mis-formatted file fails CI. The update tool's configuration passes the tool's own validation; its first real run can only happen once the workflow is on `main`, so it is checked after the checkpoint 0 pull request merges. Anything only the owner can enable is listed in the task report.
   - Verify: the three gates; links to the CI runs.
-- [ ] **T0.2 Decision records** (S)
+- [x] **T0.2 Decision records** (S)
   - Do: one ADR per decision D1–D14 (context, decision, alternatives, consequences) and an index.
   - Read: SPEC 12.
   - Depends: T0.0.
   - Owns: `docs/decisions/`.
   - Accept: fourteen ADRs, each stating the same decision as its row in SPEC 12.
-- [ ] **T0.3 Spike: mutual TLS through Caddy** (S) — needs Docker
+- [x] **T0.3 Spike: mutual TLS through Caddy** (S) — needs Docker
   - Do: answer (a) Caddy can require a client certificate without verifying a chain and refuses a caller without one; (b) Caddy sets a header to `sha256:` plus the certificate's fingerprint in lower-case hex, replacing a caller-supplied value; (c) Uni's WebSocket client on the JVM connects by IP address with a PKCS#12 identity and a pin set installed once through the default `SSLContext`, and fails on a wrong pin; (d) a pin added after the first connection is honoured without a restart.
   - Read: SPEC 4.4, F14, R6, R7.
   - Depends: T0.0.
   - Owns: `spikes/t03/`, `docs/spikes/T0.3.md`.
   - Accept: the note answers (a)–(d) with the commands run and their output, embeds the working code and Caddyfile, and names the fallback for any "no".
   - Verify: `./mill spikes.t03.run`.
-- [ ] **T0.4 Spike: subprotocol request** (S)
+- [x] **T0.4 Spike: subprotocol request** (S)
   - Do: answer (a) a Ktor client on the OkHttp engine that requests `obswebsocket.json` connects to a Uni server that does not echo it; (b) if not, the edge adding the response header only when it was requested fixes it without affecting a client that requested nothing.
   - Read: F2, R2.
   - Depends: T0.0.
   - Owns: `spikes/t04/`, `docs/spikes/T0.4.md`.
   - Accept: the note answers (a) and, if needed, (b), with evidence and the working code.
   - Verify: `./mill spikes.t04.run`.
-- [ ] **T0.5 Spike: Uni behaviours the relay relies on** (M)
+- [x] **T0.5 Spike: Uni behaviours the relay relies on** (M)
   - Do: answer (a) a per-route filter can answer 400, 403, 429 and 503 before the upgrade and the client sees that status; (b) filter and handler can read request headers; (c) two servers with different routes run in one process; (d) `send` may be called from another thread and keeps frame order; (e) what a `send` does when the peer stops reading, and after how long the connection ends; (f) the ping setting detects a dead peer and how fast; (g) what happens to a message over the size limit, and which close code the peer sees; (h) `YAML.parseDocument` with `set`, `remove` and `toYaml` keeps comments and flow lists, and how `YAML.fromYaml` reports an unknown key; (i) a 4 MiB text message passes Uni's client and server both ways; (j) a server bound to `0.0.0.0` accepts a request whose `Host` is a public IP address; (k) which server settings can change only at start.
   - Read: F10, F14, F16, SPEC 4.2 rules 2 and 7, 4.5.
   - Depends: T0.0.
   - Owns: `spikes/t05/`, `docs/spikes/T0.5.md`.
   - Accept: the note answers (a)–(k), each with a test or program embedded in the note.
   - Verify: `./mill spikes.t05.test`.
-- [ ] **T0.6 Spike: Caddy reload and forwarding** (S) — needs Docker
+- [x] **T0.6 Spike: Caddy reload and forwarding** (S) — needs Docker
   - Do: answer (a) after the certificate files are replaced, a reload makes new handshakes get the new certificate; (b) whether open WebSockets survive the reload; (c) a plain HTTP site forwards WebSocket upgrades, sets `X-Obsctl-Client-Addr` to the socket address, and a caller-sent `X-Obsctl-Client-Addr`, `X-Obsctl-Client-Cert` or `X-Forwarded-For` does not reach the relay; (d) the Caddyfile for both doors of SPEC 4.4, with `/healthz` not forwarded.
   - Read: SPEC 4.4, 4.6, R7, the T0.3 note.
   - Depends: T0.3.
   - Owns: `spikes/t06/`, `docs/spikes/T0.6.md`.
   - Accept: the note answers (a)–(c) with evidence and contains the Caddyfile for (d).
   - Verify: `./mill spikes.t06.run`.
-- [ ] **T0.7 Spike: native image with client TLS** (S)
+- [x] **T0.7 Spike: native image with client TLS** (S)
   - Do: build the client of T0.3 (c) and (d) as a GraalVM native image and repeat both checks; record the flags and configuration needed.
   - Read: F12, R6, the T0.3 note.
   - Depends: T0.3.
   - Owns: `spikes/t07/`, `docs/spikes/T0.7.md`.
   - Accept: the note shows both checks passing from the native binary, or names the fallback.
   - Verify: `./mill spikes.t07.nativeImage`, then the binary.
-- [!] **T0.8 Publish the repository** (S) — owner go-ahead needed
+- [x] **T0.8 Publish the repository** (S) — owner go-ahead given 2026-11-28
   - Do: create the public repository `worxbend/obsctl-gateway`; push `main` and `phase-0`; require pull requests on `main`.
   - Depends: T0.0.
   - Owns: the remote.
   - Accept: the remote `main` equals the local one.
-  - Blocked: waiting for the owner's go-ahead to create a public repository.
 
-- [ ] **CP0** — owner checkpoint. The owner reads the five spike notes and enables the update tool if needed. The orchestrator amends spec and plan where a spike said no, then deletes the spike modules (keeping `docs/spikes/`).
+- [x] **CP0** — owner checkpoint, approved 2026-11-28 ("publish" and "resume"). The owner reads `docs/checkpoints/CP0.md` and the five spike notes, decides the one open point in the report, and enables the update tool if needed. The spec and plan already carry the spike results. On approval the orchestrator deletes the spike modules (keeping `docs/spikes/`).
 
 ### Phase 1: Walking skeleton
 
 One client session over the plain door, from a real client library to a fake OBS.
 
 - [ ] **T1.1 Kernel** (M)
-  - Do: `Sensitive[A]`; `CertificateFingerprint` as a value type that parses, normalises and prints the canonical text; configuration loading from a YAML file into a case class, where an unknown or missing key is an error naming the key and relative paths resolve against the file's directory; `*_file` and `*_env` references resolved into `Sensitive` values.
+  - Do: `Sensitive[A]`; `CertificateFingerprint` as a value type that parses, normalises and prints the canonical text; configuration loading from a YAML file into a case class, where an unknown or missing key is an error naming the key (the loader compares the parsed document with the configuration type itself, because `YAML.fromYaml` ignores unknown keys, F21) and relative paths resolve against the file's directory; `*_file` and `*_env` references resolved into `Sensitive` values.
   - Read: SPEC 4.4 (Fingerprint), 4.5, 4.7 (Configuration, Secrets), the T0.5 note (h).
   - Depends: CP0.
   - Owns: `kernel/`.
@@ -223,7 +223,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Accept: the example file of SPEC 4.5 loads. A fingerprint with two roles, a password under 16 characters and an unknown key each fail `check` with a message naming the problem. `TrustRegistry` answers client, agent or none.
   - Verify: `./mill relay.test`.
 - [ ] **T1.7 Relay: listeners and agent control route** (M)
-  - Do: the `run` command; the two listeners on `listen.host`; the control route on the TLS-side listener, which requires exactly one canonical fingerprint header belonging to the agent; presence of the one agent with its OBS status; `Welcome`.
+  - Do: the `run` command; the two listeners on `listen.host`, accepting the `Host` values the edge passes on (F21); the control route on the TLS-side listener, which requires exactly one canonical fingerprint header belonging to the agent; presence of the one agent with its OBS status; `Welcome`.
   - Read: SPEC 4.1, 4.3, 4.4, the T0.5 note.
   - Depends: T1.4, T1.6.
   - Owns: `relay/`.
@@ -277,22 +277,22 @@ One client session over the plain door, from a real client library to a fake OBS
   - Accept: an OBS close code reaches the client unchanged, including 4008 after a second Identify (S2). An OBS connection lost without a close frame closes the client with 1012. A client close ends the OBS connection. Losing the control channel closes every session with 1012.
   - Verify: `./mill e2e.test`.
 - [ ] **T2.2 Timeouts and liveness** (M)
-  - Do: the Identify timeout; the session-open budget; pings to clients and to the agent on both channels; closing on a dead peer.
-  - Read: SPEC 4.2 rules 4 and 9, 4.5 (limits), F7, F8, the T0.5 note.
+  - Do: the Identify timeout; the session-open budget; `Heartbeat` and `HeartbeatAck` on the control channel; Uni's ping towards clients and on data channels; closing on a dead peer.
+  - Read: SPEC 4.2 rules 4 and 9, 4.3 (rule 7), 4.5 (limits), F7, F8, F20, the T0.5 note.
   - Depends: T2.1.
   - Owns: `relay/`, `agent/`.
-  - Accept: a client that never identifies is closed with 1008 after the timeout. A peer that stops answering is detected within two ping intervals (S4).
+  - Accept: a client that never identifies is closed with 1008 after the timeout. A relay or an agent that stops answering is detected by heartbeat, and a silent client by ping, each within four ping intervals (S4).
   - Verify: `./mill relay.test + agent.test`.
 - [ ] **T2.3 Relay limits and slow consumers** (M)
-  - Do: the message size limit; `max_sessions`; `max_pending_handshakes`; bounded buffering with close 1013.
-  - Read: SPEC 4.2 rules 2 and 7, 4.5 (limits), 5 (Limits), F9, F10, R5, the T0.5 note.
+  - Do: the message size limit; `max_sessions` and `max_pending_handshakes` enforced in the upgrade filter; `write_timeout_ms`; ending a stalled or overflowing session with 1013 from a thread that may block.
+  - Read: SPEC 4.2 rules 2 and 7, 4.5 (limits), 4.7 (Resilience), 5 (Limits), F9, F10, F19, F21, R5, the T0.5 note.
   - Depends: T2.2.
   - Owns: `relay/`.
-  - Accept: an oversized message ends only its own session, with 1009. A reader that stops reading ends only its own session, with 1013, and memory stays bounded in the test. An upgrade beyond either limit gets 503.
+  - Accept: an oversized message ends only its own session, with 1009. A reader that stops reading has only its own session ended, within `write_timeout_ms` plus a margin, and memory stays bounded in the test. An upgrade beyond either limit gets 503.
   - Verify: `./mill relay.test`.
 - [ ] **T2.4 Agent resilience** (M)
-  - Do: reconnect to the relay and to OBS with capped backoff and jitter; the OBS monitor connection with `ObsStatusChanged`; bounded buffering towards the relay; clean shutdown.
-  - Read: SPEC 4.3 (last paragraph), S3.
+  - Do: reconnect to the relay and to OBS with capped backoff and jitter; the OBS monitor connection with `ObsStatusChanged`; an explicit bound on what it queues towards the relay and towards OBS, because Uni's client send never blocks; clean shutdown.
+  - Read: SPEC 4.3 (last paragraph), 4.7 (Resilience), F19, S3.
   - Depends: T2.2.
   - Owns: `agent/`, `e2e/`.
   - Accept: S3. Restarting the fake OBS or the relay is recovered without restarting the agent. A status change reaches the relay within 2 s.
@@ -331,11 +331,11 @@ One client session over the plain door, from a real client library to a fake OBS
   - Accept: the script produces all three files for each role, and the relay certificate lists the IP address. The test certificates load with the JDK. A `.key` or `.p12` file elsewhere in the tree is ignored by git.
   - Verify: the script run, shown in the task report.
 - [ ] **T3.2 Kernel: certificate reading and client TLS** (M) — may run alongside phase 2
-  - Do: compute a fingerprint from a PEM certificate and read its expiry date; load a PKCS#12 identity; a trust manager that reads the current pin set from a supplier at every handshake; an `SSLContext` built from identity and trust manager.
-  - Read: SPEC 4.4, 4.5 (Agent pin set), 5 (Private keys), F14, the T0.3 note.
+  - Do: compute a fingerprint from a PEM certificate and read its expiry date; load a PKCS#12 identity; a trust manager, extending `X509ExtendedTrustManager`, that reads the current pin set from a supplier at every handshake; an `SSLContext` built from identity and trust manager.
+  - Read: SPEC 4.4, 4.5 (Agent pin set), 5 (Private keys), F14, F17, R6, the T0.3 note.
   - Depends: T1.1, T3.1.
   - Owns: `kernel/`.
-  - Accept: the fingerprint of a test certificate equals `openssl x509 -fingerprint -sha256` after normalisation. A TLS handshake with a local test server succeeds with a pinned certificate and fails with another. A pin added to the supplier after the first handshake is honoured. A wrong identity password is a typed error. No key material can be printed.
+  - Accept: the fingerprint of a test certificate equals `openssl x509 -fingerprint -sha256` after normalisation. A TLS handshake with a local test server succeeds with a pinned certificate and fails with another. A pin added to the supplier after the first handshake is honoured, and a pin removed from it is refused on the next connection even when the server resumes TLS sessions (R6). A wrong identity password is a typed error. No key material can be printed.
   - Verify: `./mill kernel.test`.
 - [ ] **T3.3 Relay: TLS door for clients and the plain-door switch** (M)
   - Do: the client route on the TLS-side listener, which requires a fingerprint listed under `clients` and then the password handshake; `listen.plain.enabled`.
@@ -359,21 +359,21 @@ One client session over the plain door, from a real client library to a fake OBS
   - Accept: `fingerprint` prints the canonical fingerprint and the expiry date. `cert add` and `cert remove` change only the intended entries and keep comments. A running relay applies the change. Adding a fingerprint that already has another role fails with a clear message.
   - Verify: `./mill relay.test`.
 - [ ] **T3.6 Agent: identity, pinning and trust updates** (M)
-  - Do: the real `GatewayDialer` using the identity file and the pin set; `trust.yml`; `Welcome` and `TrustUpdate` handled by rule 6 of SPEC 4.3, answered with `TrustAck`; the `trust` command; the expiry warnings of R11.
+  - Do: the real `GatewayDialer` using the identity file and the pin set, with the default `SSLContext` installed once at start, before the first connection (F17); `trust.yml`; `Welcome` and `TrustUpdate` handled by rule 6 of SPEC 4.3, answered with `TrustAck`; the `trust` command; the expiry warnings of R11.
   - Read: SPEC 4.3 (rule 6), 4.4, 4.5 (Agent pin set), 4.6, R6, R10, R11, the T0.3 and T0.7 notes.
   - Depends: T2.4, T3.2.
   - Owns: `agent/`.
   - Accept: against a local TLS test server the agent connects only when the server certificate is in its pin set, and presents its identity. A valid `TrustUpdate` is stored, acknowledged and survives a restart; an empty one, or one without the current connection's certificate, is refused and acknowledged with the old set. `trust` adds a pin; `trust --replace` replaces the set; a running agent follows a changed `trust.yml` within 5 s.
   - Verify: `./mill agent.test`.
 - [ ] **T3.7 Stack test: doors and trust** (M) — needs Docker
-  - Do: the Caddyfile for both doors; a stack fixture that runs Caddy in a container in front of the relay, with the agent and a real client library using certificates, and that targets an already running stack when `OBSCTL_STACK_ADDRESS` is set.
+  - Do: the Caddyfile for both doors, starting from the one in the T0.6 note; a stack fixture that runs Caddy in a container in front of the relay, with the agent and a real client library using certificates, and that targets an already running stack when `OBSCTL_STACK_ADDRESS` is set.
   - Read: SPEC 4.4, 10 (Stack), S9–S11, R9, the T0.3, T0.4 and T0.6 notes.
   - Depends: T3.5, T3.6.
   - Owns: `e2e/`, `deploy/caddy/`, `build.mill`; `relay/` and `agent/` for integration fixes.
   - Accept: S9, S10, S11.
   - Verify: `OBSCTL_SLOW=1 ./mill e2e.test`.
 - [ ] **T3.8 Stack test: reload and rotation** (M) — needs Docker
-  - Do: stack tests for certificate changes and the planned relay certificate rotation; the log scan of S8 for the stack runs.
+  - Do: stack tests for certificate changes and the planned relay certificate rotation, each relay-certificate probe on a new `SSLContext` and the 1001 close at an edge reload asserted (F22); the log scan of S8 for the stack runs.
   - Read: SPEC 4.5 (Live reload), 4.6, S8, S12, S13, the T0.6 note.
   - Depends: T3.7.
   - Owns: `e2e/`; `relay/` and `agent/` for integration fixes.
@@ -392,8 +392,8 @@ One client session over the plain door, from a real client library to a fake OBS
   - Accept: both images build and start. `docker run … obsctl-relay check` validates a mounted configuration directory.
   - Verify: the build commands, shown in the task report.
 - [ ] **T4.2 Compose, edge and rotation script** (M) — needs Docker
-  - Do: `compose.yaml` with the edge and the relay, publishing only the edge's two ports and mounting the configuration directory; an example `relay.yml`; `deploy/rotate-gateway-cert.sh` for the planned relay rotation.
-  - Read: SPEC 4.4, 4.5 (Live reload), 4.6, 5, S13, S15, R9, the T0.6 note.
+  - Do: `compose.yaml` with the edge and the relay, publishing only the edge's two ports and mounting the configuration directory; an example `relay.yml`; `deploy/rotate-gateway-cert.sh` for the planned relay rotation; the edge mounts the certificate directory and is reloaded with `SIGUSR1`.
+  - Read: SPEC 4.4, 4.5 (Live reload), 4.6, 5, F22, S13, S15, R9, the T0.6 note.
   - Depends: T4.1.
   - Owns: `deploy/compose.yaml`, `deploy/relay.example.yml`, `deploy/rotate-gateway-cert.sh`, `deploy/caddy/`, `e2e/`, `.github/workflows/stack.yml`.
   - Accept: S15 with the linux/amd64 image locally and with the linux/arm64 image on an arm64 CI runner. The rotation script completes S13 against the Compose stack and stops before touching the edge when the `trust_ack` line is missing.
@@ -406,7 +406,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Accept: S14, with each binary proven by a CI run that starts it and runs `trust`.
   - Verify: `./mill agent.nativeImage`; links to the CI runs.
 - [ ] **T4.4 Runbook** (S)
-  - Do: instance and OCI security list (ports 443 and 4455); creating the certificates; first start; installing the agent; connecting each client; every procedure of SPEC 4.6; upgrading.
+  - Do: instance and OCI security list (ports 443 and 4455); creating the certificates; first start; installing the agent; connecting each client; every procedure of SPEC 4.6; upgrading; a regular check of the pins no update tool covers (the JDK, GraalVM and the Mill launcher).
   - Read: SPEC 4.4–4.6, 5.
   - Depends: T4.2, T4.3.
   - Owns: `docs/runbook.md`.
@@ -494,8 +494,7 @@ The full list is SPEC 13.
 
 | Risk | If it happens |
 | --- | --- |
-| R2 subprotocol echo | T3.7 adds the response-header rule to the Caddyfile. |
 | R3 session-open time | A new task after T2.7: a small pool of data channels opened in advance. |
 | R6 client TLS through Uni | T3.6 uses the JDK WebSocket client behind `GatewayDialer`; if the native image is the problem, T4.3 ships a JAR with a runtime image. |
-| R7 Caddy cannot do what the edge must | Choose another TLS front at CP0; T3.7 and T4.2 change with it. |
+| R7 a Caddy reload closes every session | Accepted in SPEC 4.6. If the owner wants no interruption on a relay certificate change: a spike of another TLS front before T3.7. |
 | R8 licence of the protocol library | A new task before T4.5: our own codec for the three handshake messages. |

@@ -1,0 +1,12 @@
+# Dependabot keeps the GitHub Actions pinned in .github/workflows current: it moves each commit SHA
+# and its version comment together. Scala Steward handles the Mill build (.github/.scala-steward.conf).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    labels: [dependencies]
+    groups:
+      github-actions:
+        patterns: ["*"]
