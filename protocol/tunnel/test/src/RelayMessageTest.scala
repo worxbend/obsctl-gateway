@@ -71,6 +71,40 @@ class RelayMessageTest extends UniTest:
     ).isLeft shouldBe true
   }
 
+  // SPEC 4.3: each limit must be positive.
+  for
+    field <- Seq("pingIntervalMs", "sessionOpenTimeoutMs", "maxMessageBytes")
+    value <- Seq(0, -1)
+  do
+    test(s"a $field of $value is a decode error naming the field") {
+      val values = Map("pingIntervalMs" -> 5000, "sessionOpenTimeoutMs" -> 2000, "maxMessageBytes" -> 4194304)
+        .updated(field, value)
+        .map((name, number) => s""""$name":$number""")
+        .mkString(",")
+      RelayMessage.fromJson(s"""{"@type":"Welcome","limits":{$values},"gatewayCertificates":[]}""") shouldMatch {
+        case Left(ControlDecodeError.Malformed(message)) => message shouldContain s"'$field'"
+      }
+    }
+
+  test("a null limits is a decode error naming the field") {
+    RelayMessage.fromJson("""{"@type":"Welcome","limits":null,"gatewayCertificates":[]}""") shouldMatch {
+      case Left(ControlDecodeError.Malformed(message)) => message shouldContain "'limits'"
+    }
+  }
+
+  for limitsValue <- Seq("5", "\"fast\"", "[]") do
+    test(s"a limits of $limitsValue is a decode error") {
+      RelayMessage.fromJson(s"""{"@type":"Welcome","limits":$limitsValue,"gatewayCertificates":[]}""") shouldMatch {
+        case Left(ControlDecodeError.Malformed(_)) =>
+      }
+    }
+
+  test("the smallest positive limits decode") {
+    val smallest = Limits(pingIntervalMs = 1, sessionOpenTimeoutMs = 1, maxMessageBytes = 1)
+    RelayMessage.fromJson(Welcome(limits = smallest, gatewayCertificates = Set.empty).toJson) shouldBe
+      Right(Welcome(limits = smallest, gatewayCertificates = Set.empty))
+  }
+
   test("an unknown shutdown reason is a decode error") {
     RelayMessage.fromJson("""{"@type":"Shutdown","reason":"Bored"}""").isLeft shouldBe true
   }

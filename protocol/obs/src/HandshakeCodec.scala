@@ -21,24 +21,26 @@ object HandshakeCodec:
           "salt"      -> JsonValue.Str(value = parameters.salt.text),
         )
       )
+    val obsStudioVersion = Option
+      .when(hello.obsStudioVersion != Hello.UnknownObsStudioVersion)(hello.obsStudioVersion)
+      .map(version => "obsStudioVersion" -> JsonValue.Str(value = version))
     encode(
       op     = HelloOp,
       fields = Map(
-        "obsStudioVersion"    -> JsonValue.Str(value = hello.obsStudioVersion),
         "obsWebSocketVersion" -> JsonValue.Str(value = hello.obsWebSocketVersion),
         "rpcVersion"          -> number(value = hello.rpcVersion),
-      ) ++ authentication,
+      ) ++ obsStudioVersion ++ authentication,
     )
 
   def decodeHello(text: String): Either[DecodeError, Hello] =
     for
       fields              <- payload(text = text, expectedOp = HelloOp)
-      obsStudioVersion    <- requiredString(value = fields.get("obsStudioVersion"), name = "obsStudioVersion")
+      obsStudioVersion    <- optionalString(value = fields.get("obsStudioVersion"), name = "obsStudioVersion")
       obsWebSocketVersion <- requiredString(value = fields.get("obsWebSocketVersion"), name = "obsWebSocketVersion")
       rpcVersion          <- requiredInt(value = fields.get("rpcVersion"), name = "rpcVersion")
       authentication      <- optionalParameters(value = fields.get("authentication"))
     yield Hello(
-      obsStudioVersion    = obsStudioVersion,
+      obsStudioVersion    = obsStudioVersion.getOrElse(Hello.UnknownObsStudioVersion),
       obsWebSocketVersion = obsWebSocketVersion,
       rpcVersion          = rpcVersion,
       authentication      = authentication,
@@ -75,13 +77,33 @@ object HandshakeCodec:
 
   private def number(value: Long): JsonValue = JsonValue.Num(value = BigDecimal(value))
 
+  /** Checks the frame in the order OBS does, so each fault closes with OBS's code: the object, then `op`, then whether
+    * that `op` is allowed, and only then `d` (SPEC 4.2 rule 4).
+    */
   private def payload(text: String, expectedOp: Int): Either[DecodeError, Fields] =
-    Protocol
-      .decode(text = text)
-      .left
-      .map(_ => DecodeError.Malformed)
-      .flatMap: message =>
-        Either.cond(message.op == expectedOp, message.data.fields, DecodeError.UnexpectedOpCode(op = message.op))
+    for
+      frame <- frameFields(text = text)
+      op    <- opCode(value = frame.get("op"))
+      _     <- Either.cond(op == expectedOp, (), DecodeError.UnexpectedOpCode(op = op))
+      data  <- dataFields(value = frame.get("d"))
+    yield data
+
+  private def frameFields(text: String): Either[DecodeError, Fields] =
+    JsonValue.parse(text = text) match
+      case Right(frame: JsonObject) => Right(frame.fields)
+      case Right(_) | Left(_)       => Left(DecodeError.Malformed)
+
+  private def opCode(value: Option[JsonValue]): Either[DecodeError, Int] =
+    value match
+      case Some(JsonValue.Num(op)) if op.isValidInt => Right(op.toInt)
+      case _                                        => Left(DecodeError.InvalidOpCode)
+
+  // OBS reads an absent `d` as null and closes both with the missing-field code.
+  private def dataFields(value: Option[JsonValue]): Either[DecodeError, Fields] =
+    value match
+      case Some(data: JsonObject)      => Right(data.fields)
+      case None | Some(JsonValue.Null) => Left(DecodeError.MissingField(name = "d"))
+      case Some(_)                     => Left(DecodeError.WrongFieldType(name = "d"))
 
   private def optionalParameters(value: Option[JsonValue]): Either[DecodeError, Option[AuthenticationParameters]] =
     value match
@@ -99,6 +121,12 @@ object HandshakeCodec:
     value match
       case None                       => Left(DecodeError.MissingField(name = name))
       case Some(JsonValue.Str(found)) => Right(found)
+      case Some(_)                    => Left(DecodeError.WrongFieldType(name = name))
+
+  private def optionalString(value: Option[JsonValue], name: String): Either[DecodeError, Option[String]] =
+    value match
+      case None                       => Right(None)
+      case Some(JsonValue.Str(found)) => Right(Some(found))
       case Some(_)                    => Left(DecodeError.WrongFieldType(name = name))
 
   private def nullableString(value: Option[JsonValue], name: String): Either[DecodeError, Option[String]] =

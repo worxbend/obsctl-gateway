@@ -1,5 +1,6 @@
 package com.worxbend.obsctl.protocol.obs
 
+import java.io.File
 import java.lang.reflect.{Member, Modifier}
 import java.nio.file.{Files, Paths}
 import scala.jdk.CollectionConverters.IteratorHasAsScala
@@ -11,14 +12,15 @@ class PublicApiTest extends UniTest:
   private val LibraryPackage = "com.worxbend.obs.websocket.client"
   private val OwnPackage     = "com.worxbend.obsctl.protocol.obs"
 
+  // Walks sub-packages too, so a type moved into one stays checked.
   private def mainClasses: List[Class[?]] =
-    val root      = Paths.get(HandshakeCodec.getClass.getProtectionDomain.getCodeSource.getLocation.toURI)
-    val directory = root.resolve(OwnPackage.replace('.', '/'))
-    Using.resource(Files.list(directory)): files =>
+    val root = Paths.get(HandshakeCodec.getClass.getProtectionDomain.getCodeSource.getLocation.toURI)
+    Using.resource(Files.walk(root.resolve(OwnPackage.replace('.', '/')))): files =>
       files.iterator.asScala
-        .map(_.getFileName.toString)
+        .map(file => root.relativize(file).toString)
         .filter(_.endsWith(".class"))
-        .map(file => Class.forName(s"$OwnPackage.${file.stripSuffix(".class")}", false, getClass.getClassLoader))
+        .map(file => file.stripSuffix(".class").replace(File.separatorChar, '.'))
+        .map(name => Class.forName(name, false, getClass.getClassLoader))
         .toList
 
   private def isPublic(member: Member): Boolean = Modifier.isPublic(member.getModifiers) && !member.isSynthetic

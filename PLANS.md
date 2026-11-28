@@ -215,7 +215,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `protocol/tunnel/`.
   - Accept: every message round-trips, with and without its optional fields. An unknown message type is a decode error value, not an exception.
   - Verify: `./mill protocol.tunnel.test`.
-- [ ] **T1.14 Protocol hardening** (M)
+- [x] **T1.14 Protocol hardening** (M)
   - Do: what the reviewers of T1.2 and T1.4 left open, and one spec correction. In `protocol.obs`: the close codes of malformed frames as amended in SPEC 4.2 rule 4 (4006 for a missing or non-numeric `op`, 4003 for a missing `d`, 4004 for a `d` that is not an object); `Identify` never prints its `authentication`; `obsStudioVersion` in Hello is optional when decoding; the public-API test walks sub-packages. In `protocol.tunnel`: a `limits` value that is zero or negative is a decode error; a deeply nested frame comes back as a decode error value, not a `StackOverflowError`; the codec's comment names the coercions Uni performs.
   - Read: SPEC 4.2 rule 4, 4.3, 5 (Logging).
   - Depends: T1.2, T1.4.

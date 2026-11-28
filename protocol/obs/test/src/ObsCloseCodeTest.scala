@@ -9,6 +9,7 @@ class ObsCloseCodeTest extends UniTest:
       ObsCloseCode.MessageDecodeError    -> WebSocketCloseCode.MessageDecodeError,
       ObsCloseCode.MissingDataField      -> WebSocketCloseCode.MissingDataField,
       ObsCloseCode.InvalidDataFieldType  -> WebSocketCloseCode.InvalidDataFieldType,
+      ObsCloseCode.UnknownOpCode         -> WebSocketCloseCode.UnknownOpCode,
       ObsCloseCode.NotIdentified         -> WebSocketCloseCode.NotIdentified,
       ObsCloseCode.AlreadyIdentified     -> WebSocketCloseCode.AlreadyIdentified,
       ObsCloseCode.AuthenticationFailed  -> WebSocketCloseCode.AuthenticationFailed,
@@ -25,5 +26,6 @@ class ObsCloseCodeTest extends UniTest:
       DecodeError.UnexpectedOpCode(op = 6),
       DecodeError.MissingField(name   = "rpcVersion"),
       DecodeError.WrongFieldType(name = "rpcVersion"),
-    ).map(_.closeCode.code) shouldBe List(4002, 4007, 4003, 4004)
+      DecodeError.InvalidOpCode,
+    ).map(_.closeCode.code) shouldBe List(4002, 4007, 4003, 4004, 4006)
   }

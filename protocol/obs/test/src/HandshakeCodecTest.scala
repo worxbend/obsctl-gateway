@@ -36,9 +36,25 @@ class HandshakeCodecTest extends UniTest:
       Right(hello.copy(obsStudioVersion = "30.2.0", obsWebSocketVersion = "5.5.0"))
   }
 
-  test("Hello without obsStudioVersion is a missing field") {
+  test("Hello without obsStudioVersion decodes with an empty one") {
     HandshakeCodec.decodeHello("""{"op":0,"d":{"obsWebSocketVersion":"5.5.0","rpcVersion":1}}""") shouldBe
-      Left(DecodeError.MissingField(name = "obsStudioVersion"))
+      Right(Hello(obsStudioVersion = "", obsWebSocketVersion = "5.5.0", rpcVersion = 1, authentication = None))
+  }
+
+  test("Hello with an empty obsStudioVersion is written without it and round-trips") {
+    val unknownStudio = hello.copy(obsStudioVersion = "")
+    HandshakeCodec.encodeHello(unknownStudio) shouldNotContain "obsStudioVersion"
+    HandshakeCodec.decodeHello(HandshakeCodec.encodeHello(unknownStudio)) shouldBe Right(unknownStudio)
+  }
+
+  test("Hello whose obsStudioVersion is not a string is a wrong field type") {
+    HandshakeCodec.decodeHello(
+      """{"op":0,"d":{"obsStudioVersion":30,"obsWebSocketVersion":"5.5.0","rpcVersion":1}}"""
+    ) shouldBe Left(DecodeError.WrongFieldType(name = "obsStudioVersion"))
+  }
+
+  test("a Hello frame without d is a missing field naming d") {
+    HandshakeCodec.decodeHello("""{"op":0}""") shouldBe Left(DecodeError.MissingField(name = "d"))
   }
 
   test("Hello whose authentication is not an object is a wrong field type") {
@@ -83,6 +99,23 @@ class HandshakeCodecTest extends UniTest:
     HandshakeCodec.decodeIdentify("""{"op":1,"d":{"rpcVersion":2}}""").map(_.rpcVersion) shouldBe Right(2)
   }
 
+  test("printing an Identify shows no authentication value") {
+    val identify = Identify(
+      rpcVersion         = 1,
+      authentication     = Some("1Ct943GAT+6YQUUX47Ia/ncufilbe6+oD6lY+5kaCu4="),
+      eventSubscriptions = Some(65615L),
+    )
+    identify.toString shouldNotContain "1Ct943GAT"
+    s"$identify" shouldNotContain "1Ct943GAT"
+  }
+
+  test("printing an Identify still shows its other fields and whether authentication is present") {
+    Identify(rpcVersion = 1, authentication = Some("abc="), eventSubscriptions = Some(65615L)).toString shouldBe
+      "Identify(1,Some(<redacted>),Some(65615))"
+    Identify(rpcVersion = 1, authentication = None, eventSubscriptions = None).toString shouldBe
+      "Identify(1,None,None)"
+  }
+
   test("Identified round-trips") {
     HandshakeCodec.decodeIdentified(HandshakeCodec.encodeIdentified(Identified(negotiatedRpcVersion = 1))) shouldBe
       Right(Identified(negotiatedRpcVersion = 1))
@@ -104,10 +137,20 @@ class HandshakeCodecTest extends UniTest:
   private val malformedIdentify = List(
     Malformed("text that is not JSON", "not json", ObsCloseCode.MessageDecodeError),
     Malformed("JSON that is not an object", "[1,2]", ObsCloseCode.MessageDecodeError),
-    Malformed("a frame without op", """{"d":{"rpcVersion":1}}""", ObsCloseCode.MessageDecodeError),
-    Malformed("a frame without d", """{"op":1}""", ObsCloseCode.MessageDecodeError),
-    Malformed("an op that is not a number", """{"op":"1","d":{"rpcVersion":1}}""", ObsCloseCode.MessageDecodeError),
-    Malformed("a d that is not an object", """{"op":1,"d":[]}""", ObsCloseCode.MessageDecodeError),
+    Malformed("a frame without op", """{"d":{"rpcVersion":1}}""", ObsCloseCode.UnknownOpCode),
+    Malformed("an op that is not a number", """{"op":"1","d":{"rpcVersion":1}}""", ObsCloseCode.UnknownOpCode),
+    Malformed("an op that is null", """{"op":null,"d":{"rpcVersion":1}}""", ObsCloseCode.UnknownOpCode),
+    Malformed("an op that is a fraction", """{"op":1.5,"d":{"rpcVersion":1}}""", ObsCloseCode.UnknownOpCode),
+    Malformed("a frame without d", """{"op":1}""", ObsCloseCode.MissingDataField),
+    Malformed("a d that is null", """{"op":1,"d":null}""", ObsCloseCode.MissingDataField),
+    Malformed("a d that is not an object", """{"op":1,"d":[]}""", ObsCloseCode.InvalidDataFieldType),
+    Malformed("a d that is a string", """{"op":1,"d":"x"}""", ObsCloseCode.InvalidDataFieldType),
+    Malformed("a Request without d before Identify", """{"op":6}""", ObsCloseCode.NotIdentified),
+    Malformed(
+      "JSON nested deeper than the parser allows",
+      s"""{"op":1,"d":{"rpcVersion":1,"x":${"[" * 100000}${"]" * 100000}}}""",
+      ObsCloseCode.MessageDecodeError,
+    ),
     Malformed("a Request before Identify", """{"op":6,"d":{"requestType":"GetVersion"}}""", ObsCloseCode.NotIdentified),
     Malformed("a Reidentify before Identify", """{"op":3,"d":{}}""", ObsCloseCode.NotIdentified),
     Malformed("a missing rpcVersion", """{"op":1,"d":{"authentication":"abc="}}""", ObsCloseCode.MissingDataField),
