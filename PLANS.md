@@ -187,7 +187,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `kernel/`.
   - Accept: `Sensitive` never prints its value. A fingerprint in upper case or with `:` separators parses to the canonical text; anything else is an error. An unknown key and a missing required key each fail with a message naming the key. A missing secret file is a typed error.
   - Verify: `./mill kernel.test`.
-- [ ] **T1.13 Kernel: loader hardening** (S)
+- [x] **T1.13 Kernel: loader hardening** (S)
   - Do: the four findings the T1.1 reviewer left open: refuse a configuration type that is not a case class, as a defect, instead of quietly checking nothing; report a malformed fingerprint in a file with the path of its key; name the arguments at the remaining codec call sites; re-flow the `ConfigFile` comment.
   - Read: SPEC 4.5, 4.7 (Configuration).
   - Depends: T1.1.

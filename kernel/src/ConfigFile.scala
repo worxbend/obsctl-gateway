@@ -12,20 +12,20 @@ import wvlet.uni.weaver.{Weaver, WeaverConfig, WeaverContext}
 /** Loads a YAML configuration file into a case class whose field names are the file's keys.
   *
   * Every key of the file must be a field, and every field that is neither an `Option` nor has a default value must be
-  * in the file; an absent field with a default takes it. A `Path` field
-  * resolves against the file's directory. A `Sensitive[String]` field named `*_file` holds the content of the file it
-  * names, without one trailing newline; one named `*_env` holds the value of the environment variable it names.
-  * Declaring a `Path` field needs `import ConfigFile.given`.
+  * in the file; an absent field with a default takes it. A `Path` field resolves against the file's directory. A
+  * `Sensitive[String]` field named `*_file` holds the content of the file it names, without one trailing newline; one
+  * named `*_env` holds the value of the environment variable it names. Declaring a `Path` field needs
+  * `import ConfigFile.given`.
   */
 object ConfigFile:
 
   given Weaver[Path] = new Weaver[Path]:
     def pack(packer: Packer, path: Path, config: WeaverConfig): Unit =
-      Weaver.stringWeaver.pack(packer, path.toString, config)
+      Weaver.stringWeaver.pack(p = packer, v = path.toString, config = config)
 
     def unpack(unpacker: Unpacker, context: WeaverContext): Unit =
-      Weaver.stringWeaver.unpack(unpacker, context)
-      if !context.hasError then context.setObject(Path.of(context.getString))
+      Weaver.stringWeaver.unpack(u = unpacker, context = context)
+      if !context.hasError then context.setObject(v = Path.of(context.getString))
 
   inline def load[A](file: Path, environment: Map[String, String])(using weaver: Weaver[A]): Either[ConfigError, A] =
     decode(file = file, environment = environment, surface = Surface.of[A], weaver = weaver)
@@ -40,7 +40,7 @@ object ConfigFile:
     for
       text     <- read(file)
       document <- parse(file = file, text = text)
-      resolved <- resolver.resolve(value = document, surface = surface, key = ConfigKey.Root)
+      resolved <- resolver.resolveDocument(document = document, surface = surface)
       config   <- construct(document = resolved, weaver = weaver)
     yield config
 

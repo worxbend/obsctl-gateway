@@ -15,6 +15,8 @@ final case class TestConfig(listen: TestListen, identity: TestIdentity, obs: Tes
 final case class MisnamedSecret(password: Sensitive[String]) derives Weaver
 final case class WithDefault(port: Int, enabled: Boolean = true) derives Weaver
 final case class WithFingerprints(certificates: Seq[CertificateFingerprint]) derives Weaver
+final case class PinnedClient(name: String, certificates: Seq[CertificateFingerprint]) derives Weaver
+final case class PinnedClients(clients: Seq[PinnedClient]) derives Weaver
 
 class ConfigFileTest extends UniTest:
   private val identityPassword = "p12-password-value"
@@ -46,6 +48,10 @@ class ConfigFileTest extends UniTest:
   private def loadYaml(directory: Path, yaml: String): Either[ConfigError, TestConfig] =
     val configFile = Files.writeString(directory.resolve("config.yml"), yaml)
     ConfigFile.load[TestConfig](file = configFile, environment = environment)
+
+  // Not inline, so `Surface.of` inside `load` sees only the type parameter, not the case class behind it.
+  private def loadThroughGenericMethod[A](file: Path)(using Weaver[A]): Either[ConfigError, A] =
+    ConfigFile.load[A](file = file, environment = environment)
 
   private def withSecretFile[A](body: Path => A): A =
     withDirectory { directory =>
@@ -240,11 +246,58 @@ class ConfigFileTest extends UniTest:
     }
   }
 
-  test("a malformed fingerprint field fails with the fingerprint error") {
+  test("a malformed fingerprint field fails with the fingerprint error and its key") {
     withDirectory { directory =>
       val configFile = Files.writeString(directory.resolve("config.yml"), "certificates: [ \"sha256:b21e\" ]\n")
       ConfigFile.load[WithFingerprints](file = configFile, environment = environment) shouldMatch {
-        case Left(ConfigError.InvalidValue(reason)) => reason shouldContain "64 hex digits"
+        case Left(error @ ConfigError.InvalidFingerprint("certificates[0]", FingerprintError.MalformedDigest)) =>
+          error.message shouldContain "64 hex digits"
+      }
+    }
+  }
+
+  test("a fingerprint field holding a number fails with its path") {
+    withDirectory { directory =>
+      val configFile = Files.writeString(directory.resolve("config.yml"), "certificates: [ 12 ]\n")
+      ConfigFile.load[WithFingerprints](file = configFile, environment = environment) shouldBe
+        Left(ConfigError.WrongType(key = "certificates[0]", expected = "a string"))
+    }
+  }
+
+  test("a configuration type seen only as a type parameter is a defect, not a quiet success") {
+    withDirectory { directory =>
+      val configFile = Files.writeString(directory.resolve("config.yml"), "port: 1\nextra: 2\n")
+      intercept[IllegalArgumentException] {
+        loadThroughGenericMethod[WithDefault](file = configFile)
+      }.getMessage shouldContain "case class"
+    }
+  }
+
+  test("a configuration type that is not a case class is a defect") {
+    withDirectory { directory =>
+      val configFile = Files.writeString(directory.resolve("config.yml"), "just text\n")
+      intercept[IllegalArgumentException] {
+        ConfigFile.load[String](file = configFile, environment = environment)
+      }.getMessage shouldContain "case class"
+    }
+  }
+
+  test("a malformed fingerprint in a list fails with the path of its key") {
+    withDirectory { directory =>
+      val yaml =
+        s"""clients:
+           |  - name: laptop
+           |    certificates: [ "sha256:${"ab" * 32}" ]
+           |  - name: phone
+           |    certificates: [ "sha256:b21e" ]
+           |""".stripMargin
+      val configFile = Files.writeString(directory.resolve("config.yml"), yaml)
+      val result     = ConfigFile.load[PinnedClients](file = configFile, environment = environment)
+      result shouldBe Left(
+        ConfigError.InvalidFingerprint(key = "clients[1].certificates[0]", error = FingerprintError.MalformedDigest)
+      )
+      result.left.map(_.message) shouldMatch {
+        case Left(message) => message shouldContain "'clients[1].certificates[0]'"
       }
     }
   }

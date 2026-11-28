@@ -10,16 +10,18 @@ enum ConfigError:
   case MissingKey(key: String)
   case WrongType(key: String, expected: String)
   case SecretUnavailable(key: String, error: SecretError)
+  case InvalidFingerprint(key: String, error: FingerprintError)
   case InvalidValue(reason: String)
 
   def message: String = this match
-    case Unreadable(file, reason)      => s"cannot read $file: $reason"
-    case MalformedYaml(file, reason)   => s"$file is not valid YAML: $reason"
-    case UnknownKey(key)               => s"unknown key '$key'"
-    case MissingKey(key)               => s"missing required key '$key'"
-    case WrongType(key, expected)      => s"${ConfigError.describe(key)} must be $expected"
-    case SecretUnavailable(key, error) => s"'$key': ${error.message}"
-    case InvalidValue(reason)          => s"invalid value: $reason"
+    case Unreadable(file, reason)       => s"cannot read $file: $reason"
+    case MalformedYaml(file, reason)    => s"$file is not valid YAML: $reason"
+    case UnknownKey(key)                => s"unknown key '$key'"
+    case MissingKey(key)                => s"missing required key '$key'"
+    case WrongType(key, expected)       => s"${ConfigError.describe(key)} must be $expected"
+    case SecretUnavailable(key, error)  => s"'$key': ${error.message}"
+    case InvalidFingerprint(key, error) => s"'$key': ${error.message}"
+    case InvalidValue(reason)           => s"invalid value: $reason"
 
 object ConfigError:
   private def describe(key: String): String = if key.isEmpty then "the document" else s"'$key'"

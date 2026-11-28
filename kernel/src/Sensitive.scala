@@ -17,8 +17,8 @@ object Sensitive:
   /** Reads a secret from text. Writing emits only the redaction marker, so serialising a configuration cannot leak it. */
   given Weaver[Sensitive[String]] = new Weaver[Sensitive[String]]:
     def pack(packer: Packer, secret: Sensitive[String], config: WeaverConfig): Unit =
-      Weaver.stringWeaver.pack(packer, Redacted, config)
+      Weaver.stringWeaver.pack(p = packer, v = Redacted, config = config)
 
     def unpack(unpacker: Unpacker, context: WeaverContext): Unit =
-      Weaver.stringWeaver.unpack(unpacker, context)
-      if !context.hasError then context.setObject(Sensitive(context.getString))
+      Weaver.stringWeaver.unpack(u = unpacker, context = context)
+      if !context.hasError then context.setObject(v = Sensitive(value = context.getString))

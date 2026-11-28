@@ -27,11 +27,11 @@ object CertificateFingerprint:
   /** Writes the canonical text and reads every form `parse` accepts, so messages and configuration hold the type. */
   given Weaver[CertificateFingerprint] = new Weaver[CertificateFingerprint]:
     def pack(packer: Packer, fingerprint: CertificateFingerprint, config: WeaverConfig): Unit =
-      Weaver.stringWeaver.pack(packer, fingerprint, config)
+      Weaver.stringWeaver.pack(p = packer, v = fingerprint, config = config)
 
     def unpack(unpacker: Unpacker, context: WeaverContext): Unit =
-      Weaver.stringWeaver.unpack(unpacker, context)
+      Weaver.stringWeaver.unpack(u = unpacker, context = context)
       if !context.hasError then
-        parse(context.getString) match
-          case Right(fingerprint) => context.setObject(fingerprint)
-          case Left(error)        => context.setError(IllegalArgumentException(error.message))
+        parse(text = context.getString) match
+          case Right(fingerprint) => context.setObject(v = fingerprint)
+          case Left(error)        => context.setError(e = IllegalArgumentException(error.message))

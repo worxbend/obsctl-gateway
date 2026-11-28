@@ -21,9 +21,24 @@ private[kernel] object ConfigKey:
   * `*_env` key into the secret it refers to.
   */
 final private[kernel] class ConfigResolver(baseDirectory: Path, environment: Map[String, String]):
+  import ConfigResolver.FingerprintName
 
-  def resolve(value: JSONValue, surface: Surface, key: ConfigKey): Either[ConfigError, JSONValue] =
+  /** Called from a generic method that is not inline, `Surface.of` sees `Object` with no fields; checking against that
+    * would pass every file unchecked, so a root type that is not a case class is a defect.
+    */
+  def resolveDocument(document: JSONValue, surface: Surface): Either[ConfigError, JSONValue] =
+    if !isRecord(surface.dealias) then
+      throw IllegalArgumentException(
+        s"${surface.fullName} is not a case class, so there are no keys to check the file against; " +
+          "call ConfigFile.load where the configuration type is known"
+      )
+    resolve(value = document, surface = surface, key = ConfigKey.Root)
+
+  private def resolve(value: JSONValue, surface: Surface, key: ConfigKey): Either[ConfigError, JSONValue] =
     surface.dealias match
+      // An opaque type dealiases to its representation, so the fingerprint is recognised by its own name.
+      case _ if surface.fullName == FingerprintName =>
+        text(value = value, key = key).flatMap(written => resolveFingerprint(text = written, key = key))
       case option: OptionSurface =>
         resolveOptional(value = value, element = option.elementSurface, key = key)
       case other if other.rawType == classOf[Path] =>
@@ -89,6 +104,13 @@ final private[kernel] class ConfigResolver(baseDirectory: Path, environment: Map
     try Right(baseDirectory.resolve(text).normalize())
     catch case _: InvalidPathException => Left(ConfigError.WrongType(key = key.text, expected = "a file path"))
 
+  private def resolveFingerprint(text: String, key: ConfigKey): Either[ConfigError, JSONValue] =
+    CertificateFingerprint
+      .parse(text = text)
+      .left
+      .map(error => ConfigError.InvalidFingerprint(key = key.text, error = error))
+      .map(fingerprint => JSONString(fingerprint.canonical))
+
   private def resolveSecret(reference: String, key: ConfigKey): Either[ConfigError, JSONValue] =
     val secret =
       if key.name.endsWith("_file") then
@@ -129,6 +151,9 @@ final private[kernel] class ConfigResolver(baseDirectory: Path, environment: Map
   // A file edited on Windows ends in CRLF; either way only the one line break an editor adds is removed.
   private def withoutTrailingNewline(content: String): String =
     if content.endsWith("\r\n") then content.dropRight(2) else content.stripSuffix("\n")
+
+private[kernel] object ConfigResolver:
+  private val FingerprintName: String = Surface.of[CertificateFingerprint].fullName
 
 /** Scalars the resolver checks itself, because the decoder coerces numbers to text and reports no path. */
 private enum ScalarKind(val description: String):
