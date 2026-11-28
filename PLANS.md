@@ -201,7 +201,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `protocol/obs/`.
   - Accept: the reference vector of SPEC 5 passes, and the result equals the protocol library's `Authentication.compute` for random inputs. Every fixture decodes. Each malformed input of rule 4 maps to its close code. No `com.worxbend.obs.websocket.client` type appears in this module's public API.
   - Verify: `./mill protocol.obs.test`.
-- [ ] **T1.3 Fake OBS server** (M)
+- [x] **T1.3 Fake OBS server** (M)
   - Do: `FakeObsServer` on a Uni server: password on or off, `GetVersion`, replies to requests and batches that echo their ids, scripted events, forced close codes, a record of what it received.
   - Read: SPEC 10, F3, F4, the T0.5 note.
   - Depends: T1.2.
