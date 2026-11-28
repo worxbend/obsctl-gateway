@@ -1,6 +1,10 @@
 # Checkpoint 0: foundations and spikes
 
-Date: 2026-11-28. Branch: `phase-0`. Owner checkpoint: the run stops here until the owner approves.
+Date: 2026-11-28. Branch: `phase-0`. Owner checkpoint.
+
+**Owner's response (2026-11-28): "publish" and "resume".** The repository was published (T0.8) and the run
+continues. The owner chose no alternative for the open point below, so the recommended option stands: a
+relay certificate change reconnects everyone once. Say so if that is not what was meant.
 
 ## What the owner is asked to do
 
@@ -19,8 +23,8 @@ Date: 2026-11-28. Branch: `phase-0`. Owner checkpoint: the run stops here until 
 | T0.5 Spike: Uni behaviours | Done | `docs/spikes/T0.5.md`; `OBSCTL_SLOW=1 ./mill spikes.t05.test`: 35 tests; reviewed clean after one fix round |
 | T0.6 Spike: Caddy reload and forwarding | Done | `docs/spikes/T0.6.md`; `./mill spikes.t06.run`: 17 of 17 checks; one required wording fix applied (see Deviations) |
 | T0.7 Spike: native image with client TLS | Done | `docs/spikes/T0.7.md`; native binary, 4 of 4 checks, no JDK on the path; reviewed clean |
-| T0.8 Publish the repository | Blocked | Waiting for the owner's go-ahead to create a public repository |
-| T0.1 Conventions and CI | Not started | Depends on T0.8 |
+| T0.8 Publish the repository | Done | https://github.com/worxbend/obsctl-gateway is public; `main` and `phase-0` are pushed; `main` takes changes through pull requests only |
+| T0.1 Conventions and CI | In progress | Started after T0.8 |
 
 The three gates pass on `phase-0` after every merge.
 
@@ -80,17 +84,17 @@ Plan: T1.1, T1.7, T2.2, T2.3, T2.4, T3.2, T3.6, T3.7, T3.8 and T4.2 now name the
 
 ## How to try the result
 
+The spike modules were deleted when the owner said to resume. Each note under `docs/spikes/` embeds the
+code and configuration that ran; to run a spike again, check out the commit before the deletion:
+
 ```sh
-git switch phase-0
+git switch --detach c2d5c0a
 ./mill spikes.t03.run                    # mutual TLS through Caddy; needs Docker
 ./mill spikes.t06.run                    # certificate reload, both doors, edge headers; needs Docker
 OBSCTL_SLOW=1 ./mill spikes.t05.test     # Uni behaviours
 ./mill spikes.t07.nativeImage            # native agent-style client; the note says how to run the binary
 ```
 
-The spike modules are deleted when this checkpoint is approved; the notes under `docs/spikes/` keep the
-code that ran.
-
 ## Next
 
-After approval: T0.8 and T0.1 if publishing is allowed, then phase 1 (T1.1 first).
+T0.1, then the pull request from `phase-0` to `main`, then phase 1 (T1.1 first).

@@ -1,2 +1,0 @@
-extends: build.ObsctlScalaModule
-mainClass: com.worxbend.obsctl.spikes.t03.Main

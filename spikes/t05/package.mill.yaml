@@ -1,4 +1,0 @@
-extends: build.ObsctlScalaModule
-
-object test:
-  extends: build.spikes.t05.UniTests

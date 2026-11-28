@@ -168,12 +168,11 @@ Sizes: S = 1–2 files, M = 3–5 files. Every task is also done only when the t
   - Owns: `spikes/t07/`, `docs/spikes/T0.7.md`.
   - Accept: the note shows both checks passing from the native binary, or names the fallback.
   - Verify: `./mill spikes.t07.nativeImage`, then the binary.
-- [!] **T0.8 Publish the repository** (S) — owner go-ahead needed
+- [x] **T0.8 Publish the repository** (S) — owner go-ahead given 2026-11-28
   - Do: create the public repository `worxbend/obsctl-gateway`; push `main` and `phase-0`; require pull requests on `main`.
   - Depends: T0.0.
   - Owns: the remote.
   - Accept: the remote `main` equals the local one.
-  - Blocked: waiting for the owner's go-ahead to create a public repository.
 
 - [ ] **CP0** — owner checkpoint. The owner reads `docs/checkpoints/CP0.md` and the five spike notes, decides the one open point in the report, and enables the update tool if needed. The spec and plan already carry the spike results. On approval the orchestrator deletes the spike modules (keeping `docs/spikes/`).
 
