@@ -257,7 +257,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `agent/`.
   - Accept: against a scripted relay and `FakeObsServer`, frames flow both ways unchanged and OBS's `Hello` and `Identified` are not forwarded. `SessionReady` comes after the data channel is open. A failed OBS open reports the right reason. `CancelSession` closes the OBS connection.
   - Verify: `./mill agent.test`.
-- [ ] **T1.10 Relay: client handshake** (M)
+- [x] **T1.10 Relay: client handshake** (M)
   - Do: the three findings the T1.7 reviewer left (a listener that cannot bind ends `run` with one line naming host and port and its own exit code; the start line names the ports instead of printing a case class; the comment in `AgentControl` names T3.4 for `TrustAck`); on the plain door, the upgrade filter (503 when the agent or OBS is down, 400 for `obswebsocket.msgpack`), Hello on open, the handshake state machine, Identify verification.
   - Read: SPEC 4.2 rules 1–4, 4.7 (Session handshake), 5 (Password), 10 (fixtures), F2, F5, F7, the T0.5 note.
   - Depends: T1.2, T1.7, T1.14.

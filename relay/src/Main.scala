@@ -1,6 +1,13 @@
 package com.worxbend.obsctl.relay
 
-import com.worxbend.obsctl.relay.adapter.{RelayCli, RelayCommand, RelayConfigReader, RelayListeners, StopSignal}
+import com.worxbend.obsctl.relay.adapter.{
+  ListenerFailed,
+  RelayCli,
+  RelayCommand,
+  RelayConfigReader,
+  RelayListeners,
+  StopSignal,
+}
 import com.worxbend.obsctl.relay.application.DescribeConfiguration
 import com.worxbend.obsctl.relay.domain.RelayConfig
 import java.io.PrintStream
@@ -12,6 +19,7 @@ object Main:
   private val Succeeded            = 0
   private val InvalidConfiguration = 1
   private val UsageError           = 2
+  private val CannotListen         = 3
 
   def main(args: Array[String]): Unit =
     val stop = StopSignal.onTermination()
@@ -37,7 +45,7 @@ object Main:
           )
         case Right(Some(RelayCommand.Run(configFile))) =>
           withConfig(configFile = configFile, environment = environment, err = err)(config =>
-            serve(config = config, out = out, stop = stop)
+            serve(config = config, out = out, err = err, stop = stop)
           )
     finally stop.markFinished()
 
@@ -57,10 +65,17 @@ object Main:
     Succeeded
 
   // Leaving `run` shuts the design down, which stops both listeners.
-  private def serve(config: RelayConfig, out: PrintStream, stop: StopSignal): Int =
-    RelayDesign.of(config = config).run { (listeners: RelayListeners) =>
-      listeners.ports.foreach(ports => out.println(s"obsctl-relay is running on ${config.listen.host}: $ports"))
-      stop.awaitRequest()
-    }
-    out.println("obsctl-relay stopped")
-    Succeeded
+  private def serve(config: RelayConfig, out: PrintStream, err: PrintStream, stop: StopSignal): Int =
+    try
+      RelayDesign.of(config = config).run { (listeners: RelayListeners) =>
+        listeners.ports.foreach(ports =>
+          out.println(s"obsctl-relay is running on ${config.listen.host}: ${ports.description}")
+        )
+        stop.awaitRequest()
+      }
+      out.println("obsctl-relay stopped")
+      Succeeded
+    catch
+      case failed: ListenerFailed =>
+        err.println(failed.getMessage)
+        CannotListen

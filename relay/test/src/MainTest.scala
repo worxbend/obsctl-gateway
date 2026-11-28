@@ -11,8 +11,10 @@ import com.worxbend.obsctl.relay.RelayConfigFixture.{
 }
 import com.worxbend.obsctl.relay.adapter.StopSignal
 import java.io.{ByteArrayOutputStream, PrintStream}
+import java.net.{InetAddress, ServerSocket}
 import java.nio.charset.StandardCharsets.UTF_8
 import java.util.concurrent.{CompletableFuture, TimeUnit}
+import scala.util.Using
 import wvlet.uni.test.*
 
 class MainTest extends UniTest:
@@ -143,11 +145,30 @@ class MainTest extends UniTest:
       }
       val deadline = System.nanoTime() + 5_000_000_000L
       while !out.toString(UTF_8).contains("is running") && System.nanoTime() < deadline do Thread.sleep(10)
-      out.toString(UTF_8) shouldContain "obsctl-relay is running on 127.0.0.1"
+      out.toString(UTF_8) shouldMatch {
+        case started
+            if "obsctl-relay is running on 127.0.0.1: plain port [0-9]+, tls-side port [0-9]+\n".r
+              .findFirstIn(started)
+              .isDefined =>
+      }
       result.isDone shouldBe false
       stop.request()
       result.get(10, TimeUnit.SECONDS) shouldBe 0
       out.toString(UTF_8) shouldContain "obsctl-relay stopped"
       stop.awaitFinished()
+    }
+  }
+
+  test("a listener that cannot bind ends run with one line naming host and port, and exit code 3") {
+    Using.resource(ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) { taken =>
+      val port = taken.getLocalPort
+      withConfigFile(yaml = LoopbackYaml.replaceFirst("port: 0", s"port: $port"), password = Password) { file =>
+        val outcome = runMain(args = Seq("run", "--config", file.toString))
+        outcome.exitCode shouldBe 3
+        outcome.err.linesIterator.toList shouldMatch { case List(line) =>
+          line shouldContain s"cannot listen on 127.0.0.1:$port (plain listener)"
+        }
+        outcome.out shouldNotContain "is running"
+      }
     }
   }

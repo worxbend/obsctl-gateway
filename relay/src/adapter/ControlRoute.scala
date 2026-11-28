@@ -16,16 +16,11 @@ final class ControlRoute(admit: AdmitAgent, control: AgentControl) extends LogSu
     admit(certificateHeader = request.headerValues(TunnelProtocol.Headers.ClientCert)) match
       case Right(_)      => next.handle(request)
       case Left(refusal) =>
-        warn(s"refused the control route to ${ControlRoute.callerAddress(request = request)}: ${refusal.message}")
+        warn(s"refused the control route to ${CallerAddress.of(request = request)}: ${refusal.message}")
         Rx.single(Response(HttpStatus.Forbidden_403))
   }
 
   val handler: Request => WebSocketHandler = _ => ControlSocket(control = control)
-
-object ControlRoute:
-  /** Without the edge's address header the caller is keyed as `direct` (SPEC 4.4). */
-  private def callerAddress(request: Request): String =
-    request.header(TunnelProtocol.Headers.ClientAddr).getOrElse("direct")
 
 final private class ControlSocket(control: AgentControl) extends WebSocketHandler:
   override def onOpen(ctx: WebSocketContext): Unit = control.opened(channel = SocketControlChannel(socket = ctx))
@@ -43,9 +38,7 @@ final private class ControlSocket(control: AgentControl) extends WebSocketHandle
 final private class SocketControlChannel(private val socket: WebSocketContext) extends ControlChannel:
   def send(message: RelayMessage): Unit = socket.send(message.toJson)
 
-  // `close` waits for a blocked `send` until the write timeout (F19), so it never runs on the caller's thread.
-  def close(code: Int, reason: String): Unit =
-    val _ = Thread.ofVirtual().start(() => socket.close(code, reason))
+  def close(code: Int, reason: String): Unit = SocketClose.inBackground(socket = socket, code = code, reason = reason)
 
   override def equals(other: Any): Boolean = other match
     case that: SocketControlChannel => that.socket eq socket

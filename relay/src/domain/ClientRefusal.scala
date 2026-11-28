@@ -1,0 +1,12 @@
+package com.worxbend.obsctl.relay.domain
+
+/** Why a client upgrade is answered with a status instead of a WebSocket (SPEC 4.2 rule 2). */
+enum ClientRefusal:
+  case MsgPackRequested
+  case AgentOffline
+  case ObsUnreachable
+
+  def message: String = this match
+    case MsgPackRequested => "it asked for obswebsocket.msgpack, which the relay does not speak"
+    case AgentOffline     => "the agent is offline"
+    case ObsUnreachable   => "OBS is unreachable"

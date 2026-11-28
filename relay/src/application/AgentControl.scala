@@ -42,7 +42,7 @@ final class AgentControl(configuration: RelayConfigSource) extends AgentPresence
       case (Standing.AwaitingHello, _)         =>
         refuse(channel = channel, detail = "the first control message must be AgentHello")
       case (Standing.Greeted, AgentMessage.ObsStatusChanged(obs)) => val _ = record(channel = channel, obs = obs)
-      // Sessions, trust and heartbeats are handled by later tasks (T1.11, T2.2, T3.5).
+      // Handled by later tasks: sessions (T1.11), heartbeats (T2.2) and TrustAck (T3.4).
       case (Standing.Greeted, _) => ()
 
   private def greet(channel: ControlChannel, hello: AgentMessage.AgentHello): Unit =

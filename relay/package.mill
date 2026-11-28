@@ -9,6 +9,7 @@ object `package` extends build.ObsctlScalaModule {
   def mainClass = Some("com.worxbend.obsctl.relay.Main")
 
   object test extends UniTests {
-    def moduleDeps = super.moduleDeps ++ Seq(build.testkit)
+    // `protocol.obs.test` holds the client handshake fixtures of SPEC 10.
+    def moduleDeps = super.moduleDeps ++ Seq(build.testkit, build.protocol.obs.test)
   }
 }

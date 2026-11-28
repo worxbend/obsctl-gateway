@@ -8,24 +8,33 @@ import wvlet.uni.http.{Http, HttpServer, HttpServerConfig}
 import wvlet.uni.log.LogSupport
 
 /** The ports the listeners got; a configured port 0 becomes the one the system chose. */
-final case class ListenerPorts(plain: Option[Int], tls: Int)
+final case class ListenerPorts(plain: Option[Int], tls: Int):
+  def description: String =
+    s"plain port ${plain.fold("off")(_.toString)}, tls-side port $tls"
+
+/** A listener could not start, usually because its address is taken: the relay cannot run (a failed start). */
+final class ListenerFailed(listener: String, host: String, port: Int, cause: Throwable)
+    extends RuntimeException(s"cannot listen on $host:$port ($listener listener): ${cause.getMessage}", cause)
 
 /** The plain listener and the TLS-side listener on `listen.host` (SPEC 4.4). Only the TLS-side one has agent routes. */
-final class RelayListeners(configuration: RelayConfigSource, controlRoute: ControlRoute) extends LogSupport:
+final class RelayListeners(configuration: RelayConfigSource, controlRoute: ControlRoute, clientRoute: ClientRoute)
+    extends LogSupport:
   private val running = AtomicReference[Option[RunningListeners]](None)
 
   def ports: Option[ListenerPorts] = running.get().map(_.ports)
 
   def start(): Unit =
     val config = configuration.current
-    val tls    = listener(name = "tls-side", port = config.listen.tlsPort, config = config)
-      .withWebSocketRoute(TunnelProtocol.Routes.Control, controlRoute.filter)(controlRoute.handler)
-      .start()
-    // The client route arrives with the client handshake (T1.10); until then the plain listener answers 404.
+    val tls    = listen(name = "tls-side", port = config.listen.tlsPort, config = config)(
+      _.withWebSocketRoute(TunnelProtocol.Routes.Control, controlRoute.filter)(controlRoute.handler)
+    )
+    // The TLS door's client route arrives with T3.3.
     val plain =
       try
         Option.when(config.listen.plain.isEnabled)(
-          listener(name = "plain", port = config.listen.plain.port, config = config).start()
+          listen(name = "plain", port = config.listen.plain.port, config = config)(
+            _.withWebSocketRoute(TunnelProtocol.Routes.Client, clientRoute.filter)(clientRoute.handler)
+          )
         )
       catch
         case NonFatal(error) =>
@@ -33,7 +42,7 @@ final class RelayListeners(configuration: RelayConfigSource, controlRoute: Contr
           throw error
     val started = RunningListeners(plain = plain, tls = tls)
     running.set(Some(started))
-    info(s"listening on ${config.listen.host}: ${started.ports}")
+    info(s"listening on ${config.listen.host}: ${started.ports.description}")
 
   def stop(): Unit =
     running.getAndSet(None).foreach { listeners =>
@@ -41,6 +50,14 @@ final class RelayListeners(configuration: RelayConfigSource, controlRoute: Contr
       listeners.tls.stop()
       info("both listeners stopped")
     }
+
+  private def listen(name: String, port: Int, config: RelayConfig)(
+    routes: HttpServerConfig => HttpServerConfig
+  ): HttpServer =
+    try routes(listener(name = name, port = port, config = config)).start()
+    catch
+      case NonFatal(error) =>
+        throw ListenerFailed(listener = name, host = config.listen.host, port = port, cause = error)
 
   // The edge passes on the `Host` the caller dialled, a public IP address, which a server bound to 127.0.0.1 would
   // refuse with 403 (F21). Only the edge reaches these listeners, so the host check guards nothing.

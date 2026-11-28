@@ -1,8 +1,22 @@
 package com.worxbend.obsctl.relay
 
-import com.worxbend.obsctl.relay.adapter.{ControlRoute, FixedRelayConfigSource, RelayListeners}
-import com.worxbend.obsctl.relay.application.{AdmitAgent, AgentControl, CurrentTrustRegistry, DescribeConfiguration}
-import com.worxbend.obsctl.relay.domain.{AgentPresence, RelayConfig, RelayConfigSource, TrustRegistry}
+import com.worxbend.obsctl.relay.adapter.{
+  ClientRoute,
+  ControlRoute,
+  FixedRelayConfigSource,
+  NoSessionOpener,
+  RelayListeners,
+}
+import com.worxbend.obsctl.relay.application.{
+  AdmitAgent,
+  AdmitClient,
+  AgentControl,
+  ClientHandshakes,
+  CurrentTrustRegistry,
+  DescribeConfiguration,
+}
+import com.worxbend.obsctl.relay.domain.{AgentPresence, RelayConfig, RelayConfigSource, SessionOpener, TrustRegistry}
+import java.security.SecureRandom
 import wvlet.uni.design.Design
 
 /** The relay's only composition root. Tests override bindings by adding a design to it. */
@@ -16,6 +30,11 @@ object RelayDesign:
       .bindImpl[AgentPresence, AgentControl]
       .bindSingleton[AdmitAgent]
       .bindSingleton[ControlRoute]
+      .bindInstance[SecureRandom](SecureRandom())
+      .bindImpl[SessionOpener, NoSessionOpener]
+      .bindSingleton[AdmitClient]
+      .bindSingleton[ClientHandshakes]
+      .bindSingleton[ClientRoute]
       .bindSingleton[RelayListeners]
       .onStart(_.start())
       .onShutdown(_.stop())
