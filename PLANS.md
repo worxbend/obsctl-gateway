@@ -243,7 +243,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `relay/`.
   - Accept: the agent fingerprint is accepted. A missing, malformed, duplicated or different fingerprint header is refused with 403 before the upgrade. The plain listener has no agent route. A second control channel replaces the first. Presence goes offline on disconnect.
   - Verify: `./mill relay.test`.
-- [ ] **T1.8 Agent: skeleton and control channel** (M)
+- [x] **T1.8 Agent: skeleton and control channel** (M)
   - Do: the two findings the T1.5 reviewer left (the `ObsFrameSink` comment says which thread calls `closed` and that frames may follow it; an OBS close with 1001 during the handshake counts as `ObsUnreachable`); `Main` with `run`; the configuration of SPEC 4.5; the `GatewayDialer` port (no implementation ships yet: tests supply one that dials the relay's TLS-side listener and sets the edge's headers); the control channel with `AgentHello` filled from one OBS probe.
   - Read: SPEC 4.3, 4.5, 4.7.
   - Depends: T1.4, T1.5, T1.14.

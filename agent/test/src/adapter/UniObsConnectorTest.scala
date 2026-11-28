@@ -48,11 +48,18 @@ class UniObsConnectorTest extends UniTest:
 
   /** Accepts the WebSocket upgrade but never sends Hello; completes `closed` with the close code it receives. */
   private def withMuteObs[A](closed: CompletableFuture[Int])(body: Int => A): A =
-    val handler = new WebSocketHandler:
+    withScriptedObs(handler = new WebSocketHandler:
       override def onClose(ctx: WebSocketContext, statusCode: Int, reason: String): Unit =
-        closed.complete(statusCode): Unit
+        closed.complete(statusCode): Unit)(body)
+
+  /** Accepts the WebSocket upgrade, then goes away before Hello, as OBS does when it shuts down. */
+  private def withLeavingObs[A](body: Int => A): A =
+    withScriptedObs(handler = new WebSocketHandler:
+      override def onOpen(ctx: WebSocketContext): Unit = ctx.close(1001, "going away"))(body)
+
+  private def withScriptedObs[A](handler: WebSocketHandler)(body: Int => A): A =
     val server = Http.server
-      .withName("mute-obs")
+      .withName("scripted-obs")
       .withHost("127.0.0.1")
       .withPort(0)
       .withShutdownTimeoutMillis(0)
@@ -130,6 +137,13 @@ class UniObsConnectorTest extends UniTest:
       connector(url = s"ws://127.0.0.1:${port}", secret = password, timeout = shortTimeout)
         .open(request = obsctlRequest, sink = RecordingSink()) shouldBe Left(SessionFailure.Timeout)
       closed.get(waitMillis, TimeUnit.MILLISECONDS) shouldBe 1000
+    }
+  }
+
+  test("an OBS that goes away with 1001 during the handshake yields ObsUnreachable") {
+    withLeavingObs { port =>
+      connector(url = s"ws://127.0.0.1:${port}", secret = password, timeout = timeout)
+        .open(request = obsctlRequest, sink = RecordingSink()) shouldBe Left(SessionFailure.ObsUnreachable)
     }
   }
 

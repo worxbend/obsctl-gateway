@@ -32,7 +32,9 @@ final class UniObsConnector(url: String, password: Sensitive[String], timeout: F
 
   private def connect[A](firstStep: String => HandshakeStep[A], sink: ObsFrameSink): ObsSocket[A] =
     val socket = ObsSocket(firstStep = firstStep, sink = sink)
-    client.connect(url, socket).tapOnFailure(_ => socket.connectFailed()).run(_ => ()): Unit
+    // `run` rethrows a failure it is handed, on the caller's thread when the connect fails at once; the failure becomes
+    // the socket's result here instead.
+    client.connect(url, socket).transform(_.failed.foreach(_ => socket.connectFailed())).run(_ => ()): Unit
     socket
 
 object UniObsConnector:

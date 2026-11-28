@@ -15,6 +15,7 @@ private[adapter] enum HandshakeStep[+A]:
 
 /** The client side of the OBS handshake, without sockets: what to answer to each frame OBS sends before Identified. */
 private[adapter] object ObsClientHandshake:
+  private val GoingAway       = 1001
   private val AbnormalClosure = 1006
 
   val Unreachable: ObsStatus =
@@ -44,10 +45,12 @@ private[adapter] object ObsClientHandshake:
           )
         )
 
-  /** Why OBS ended the connection before Identified. 1006 is a drop without a close frame: OBS went away. */
+  /** Why OBS ended the connection before Identified. 1001 is OBS shutting down and 1006 a drop without a close frame:
+    * either way OBS went away, it did not refuse the session.
+    */
   def failureOnClose(code: Int): SessionFailure =
     if code == ObsCloseCode.AuthenticationFailed.code then SessionFailure.ObsAuthFailed
-    else if code == AbnormalClosure then SessionFailure.ObsUnreachable
+    else if code == GoingAway || code == AbnormalClosure then SessionFailure.ObsUnreachable
     else SessionFailure.ObsRejected
 
   private def identified(text: String): HandshakeStep[Int] =
