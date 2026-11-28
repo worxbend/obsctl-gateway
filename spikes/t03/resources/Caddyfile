@@ -1,0 +1,31 @@
+{
+	admin off
+	auto_https off
+	servers {
+		# Clients dial an IP address and send no SNI, so the strict SNI-Host check would answer 421.
+		# Safe here: every site on these listeners requires a client certificate.
+		strict_sni_host insecure_off
+	}
+}
+
+https://:{$PORT_A} {
+	tls /certs/relay-a.crt /certs/relay-a.key {
+		client_auth {
+			mode require
+		}
+	}
+	reverse_proxy 127.0.0.1:{$UPSTREAM_PORT} {
+		header_up X-Obsctl-Client-Cert "sha256:{http.request.tls.client.fingerprint}"
+	}
+}
+
+https://:{$PORT_B} {
+	tls /certs/relay-b.crt /certs/relay-b.key {
+		client_auth {
+			mode require
+		}
+	}
+	reverse_proxy 127.0.0.1:{$UPSTREAM_PORT} {
+		header_up X-Obsctl-Client-Cert "sha256:{http.request.tls.client.fingerprint}"
+	}
+}

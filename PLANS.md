@@ -132,7 +132,7 @@ Sizes: S = 1–2 files, M = 3–5 files. Every task is also done only when the t
   - Depends: T0.0.
   - Owns: `docs/decisions/`.
   - Accept: fourteen ADRs, each stating the same decision as its row in SPEC 12.
-- [ ] **T0.3 Spike: mutual TLS through Caddy** (S) — needs Docker
+- [x] **T0.3 Spike: mutual TLS through Caddy** (S) — needs Docker
   - Do: answer (a) Caddy can require a client certificate without verifying a chain and refuses a caller without one; (b) Caddy sets a header to `sha256:` plus the certificate's fingerprint in lower-case hex, replacing a caller-supplied value; (c) Uni's WebSocket client on the JVM connects by IP address with a PKCS#12 identity and a pin set installed once through the default `SSLContext`, and fails on a wrong pin; (d) a pin added after the first connection is honoured without a restart.
   - Read: SPEC 4.4, F14, R6, R7.
   - Depends: T0.0.
