@@ -34,3 +34,5 @@ Rejected: two places to rotate, and no way to tell agent from client by path.
 - The relay always learns the caller's address.
 - The relay trusts the fingerprint Caddy passes on (A4).
 - Fingerprints, pinning and key loading use the JDK (F14).
+- Found by spike T0.6 (F22): a Caddy reload closes every open WebSocket, so replacing the relay certificate
+  reconnects the agent and every client once.

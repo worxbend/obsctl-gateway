@@ -42,7 +42,7 @@ Trust between the parts rests on predefined certificates that each side pins.
 | G2 | **No inbound access to the OBS host.** The agent only makes outbound connections; the OBS host needs no public address, port forward or VPN. |
 | G3 | **The OBS password never leaves the OBS host.** Clients use a separate gateway password. |
 | G4 | **Predefined certificates, pinned in both directions.** The relay expects known certificates from the agent and from TLS clients; the agent and TLS clients accept only the relay's known certificate. No certificate authority, no user accounts. |
-| G5 | **Quick rotation.** Any certificate, and the password, can be replaced in minutes without downtime for clients (replacing the agent's certificate costs one agent reconnect); a leaked certificate can be cut off in seconds. |
+| G5 | **Quick rotation.** Any certificate, and the password, can be replaced in minutes. Client certificates and the password change without interrupting anyone; replacing the agent's certificate costs one agent reconnect; replacing the relay's certificate reconnects the agent and every client once. A leaked certificate can be cut off in seconds. |
 | G6 | **Both `ws://` and `wss://` for clients.** `ws://` with the password serves today's clients. `wss://` adds a client certificate. `ws://` can be switched off once the clients use TLS. |
 | G7 | **Small footprint.** One relay process behind a TLS front on the server; one self-contained native agent binary (Linux x86_64, macOS arm64) on the OBS host. One configuration file each. |
 | G8 | **Runs on one OCI arm64 instance with only an IP address.** No domain. One `docker compose up`. |
