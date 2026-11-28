@@ -94,7 +94,7 @@ The run also stops when no task is ready.
 Parallel lanes, as they follow from `Depends` and `Owns`:
 
 - Phase 0: after T0.0, together: T0.2, T0.3, T0.4, T0.5. Then T0.6 and T0.7 (both need the T0.3 note). T0.1 follows T0.8.
-- Phase 1: T1.1 → (T1.2 ∥ T1.4 ∥ T1.6) → relay lane T1.7 → T1.10 → T1.11 ∥ agent lane T1.3 → T1.5 → T1.8 → T1.9; then T1.12.
+- Phase 1: T1.1 → (T1.2 ∥ T1.4 ∥ T1.13) → relay lane T1.6 → T1.7 → T1.10 → T1.11 ∥ agent lane T1.3 → T1.5 → T1.8 → T1.9; then T1.12.
 - Phase 2: T2.1 → T2.2 → (T2.3 ∥ T2.4) → T2.5 → T2.6 → T2.7. T3.1 and T3.2 may run alongside.
 - Phase 3: relay lane T3.3 → T3.4 → T3.5 ∥ agent lane T3.6 → T3.7 → T3.8.
 - Phase 4: (T4.1 ∥ T4.3) → T4.2 → (T4.4 ∥ T4.5).
@@ -180,12 +180,19 @@ Sizes: S = 1–2 files, M = 3–5 files. Every task is also done only when the t
 
 One client session over the plain door, from a real client library to a fake OBS.
 
-- [ ] **T1.1 Kernel** (M)
+- [x] **T1.1 Kernel** (M)
   - Do: `Sensitive[A]`; `CertificateFingerprint` as a value type that parses, normalises and prints the canonical text; configuration loading from a YAML file into a case class, where an unknown or missing key is an error naming the key (the loader compares the parsed document with the configuration type itself, because `YAML.fromYaml` ignores unknown keys, F21) and relative paths resolve against the file's directory; `*_file` and `*_env` references resolved into `Sensitive` values.
   - Read: SPEC 4.4 (Fingerprint), 4.5, 4.7 (Configuration, Secrets), the T0.5 note (h).
   - Depends: CP0.
   - Owns: `kernel/`.
   - Accept: `Sensitive` never prints its value. A fingerprint in upper case or with `:` separators parses to the canonical text; anything else is an error. An unknown key and a missing required key each fail with a message naming the key. A missing secret file is a typed error.
+  - Verify: `./mill kernel.test`.
+- [ ] **T1.13 Kernel: loader hardening** (S)
+  - Do: the four findings the T1.1 reviewer left open: refuse a configuration type that is not a case class, as a defect, instead of quietly checking nothing; report a malformed fingerprint in a file with the path of its key; name the arguments at the remaining codec call sites; re-flow the `ConfigFile` comment.
+  - Read: SPEC 4.5, 4.7 (Configuration).
+  - Depends: T1.1.
+  - Owns: `kernel/`.
+  - Accept: Loading with a type that is not a case class fails loudly. A malformed fingerprint at `clients[1].certificates[0]` fails with an error that names that path.
   - Verify: `./mill kernel.test`.
 - [ ] **T1.2 OBS handshake protocol** (M)
   - Do: `Hello`, `Identify`, `Identified` types with codecs over `WireMessage`; `PasswordVerifier` (salt, challenge, derived secret, constant-time check); close-code enum; the client handshake fixtures of SPEC 10.
@@ -218,7 +225,7 @@ One client session over the plain door, from a real client library to a fake OBS
 - [ ] **T1.6 Relay: configuration and trust** (M)
   - Do: the configuration snapshot for every key of `relay.yml`; its validation (one role per fingerprint, password length, known keys); `TrustRegistry`; `Main` with the `check` command; the `Design` that later tasks extend.
   - Read: SPEC 4.4, 4.5, 4.7, 5 (Password).
-  - Depends: T1.1.
+  - Depends: T1.1, T1.13.
   - Owns: `relay/`.
   - Accept: the example file of SPEC 4.5 loads. A fingerprint with two roles, a password under 16 characters and an unknown key each fail `check` with a message naming the problem. `TrustRegistry` answers client, agent or none.
   - Verify: `./mill relay.test`.
