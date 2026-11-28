@@ -160,7 +160,7 @@ Sizes: S = 1–2 files, M = 3–5 files. Every task is also done only when the t
   - Owns: `spikes/t06/`, `docs/spikes/T0.6.md`.
   - Accept: the note answers (a)–(c) with evidence and contains the Caddyfile for (d).
   - Verify: `./mill spikes.t06.run`.
-- [ ] **T0.7 Spike: native image with client TLS** (S)
+- [x] **T0.7 Spike: native image with client TLS** (S)
   - Do: build the client of T0.3 (c) and (d) as a GraalVM native image and repeat both checks; record the flags and configuration needed.
   - Read: F12, R6, the T0.3 note.
   - Depends: T0.3.
