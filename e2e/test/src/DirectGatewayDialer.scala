@@ -7,18 +7,19 @@ import java.util.concurrent.CompletableFuture
 import scala.util.control.NonFatal
 import wvlet.uni.http.{Http, Request, WebSocketContext, WebSocketHandler}
 
-/** Dials the relay's TLS-side listener on loopback over plain ws://, with the two headers the edge sets once it has
-  * checked the agent's certificate (SPEC 4.4). It stands in for the edge and the TLS dialer of T3.6, so it lives in
-  * test sources only.
+/** Dials the relay's TLS-side listener at `host` (URL form) over plain ws://, with the two headers the edge sets once
+  * it has checked the agent's certificate (SPEC 4.4). It stands in for the edge and the TLS dialer of T3.6, so it lives
+  * in test sources only.
   */
-final class DirectGatewayDialer(tlsSidePort: Int, agentCertificate: CertificateFingerprint) extends GatewayDialer:
+final class DirectGatewayDialer(host: String, tlsSidePort: Int, agentCertificate: CertificateFingerprint)
+    extends GatewayDialer:
   def dial(
     route:   String,
     headers: Map[String, String],
     sink:    GatewayFrameSink,
   ): Either[GatewayUnreachable, GatewayLink] =
     val edgeRequest = Request
-      .get(s"ws://127.0.0.1:$tlsSidePort$route")
+      .get(s"ws://$host:$tlsSidePort$route")
       .setHeader(TunnelProtocol.Headers.ClientCert, agentCertificate.canonical)
       .setHeader(TunnelProtocol.Headers.ClientAddr, "127.0.0.1")
     val request = headers.foldLeft(edgeRequest) { case (built, (name, value)) => built.setHeader(name, value) }

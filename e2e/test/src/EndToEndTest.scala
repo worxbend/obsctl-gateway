@@ -33,7 +33,7 @@ class EndToEndTest extends UniTest:
   private def withStack[A](body: RunningStack => A): A =
     LocalStack
       .run(
-        options         = StackOptions(obs = ObsTarget.Fake, plainPort = 0),
+        options         = StackOptions(obs = ObsTarget.Fake, host = LocalStack.DefaultHost, plainPort = 0),
         gatewayPassword = Sensitive(GatewayPassword),
         environment     = Environment,
       )(body)
@@ -60,6 +60,9 @@ class EndToEndTest extends UniTest:
   private def nextEventType(next: Next[Event]): String = next match
     case Next.Item(event) => event.eventType
     case other            => fail(s"expected an event, got $other")
+
+  private def connectionsAskingVersion(fake: FakeObsServer): Int =
+    fake.received.filter(_.text.contains("GetVersion")).map(_.connection).distinct.size
 
   /** S1 as one client session: GetVersion, a RequestBatch, an event, Reidentify, and an event only Reidentify unlocks.
     */
@@ -106,31 +109,39 @@ class EndToEndTest extends UniTest:
     }
   }
 
-  test("three clients connected at once each get their own OBS connection") {
+  test("three clients connected at once each get their own OBS connection, beside another identified one") {
     withStack { stack =>
-      val fake      = fakeOf(stack)
-      val connected = CountDownLatch(3)
-      val release   = CountDownLatch(1)
-      val clients   = (1 to 3).map { _ =>
-        val outcome = CompletableFuture[Either[ObsError, String]]()
-        Thread.ofVirtual().start { () =>
-          outcome.complete(connect(stack = stack, password = GatewayPassword) { session =>
-            val version = session.request(request = GetVersion())
-            connected.countDown()
-            release.await(TimeoutMillis, TimeUnit.MILLISECONDS): Unit
-            version.map(_.obsVersion)
-          }.flatten): Unit
-        }: Unit
-        outcome
-      }
-      try
-        connected.await(TimeoutMillis, TimeUnit.MILLISECONDS) shouldBe true
-        fake.identifiedConnections shouldBe 3
-        fake.received.filter(_.text.contains("GetVersion")).map(_.connection).distinct.size shouldBe 3
-      finally release.countDown()
-      clients.map(_.get(TimeoutMillis, TimeUnit.MILLISECONDS)) shouldBe Seq.fill(3)(Right("31.1.2"))
-      // A client that leaves ends its own OBS connection (SPEC 4.2 rule 8).
-      eventually(deadline = deadline)(fake.openConnections == 0) shouldBe true
+      val fake = fakeOf(stack)
+      // Stands in for the agent's own monitor connection to OBS, so the counts below hold once it exists.
+      val monitor = ObsConfig(uri = fake.url, passwordProvider = PasswordProvider.fixed(value = Some(ObsPassword)))
+      SttpObsClient.connect(config = monitor) { _ =>
+        val identifiedBefore = fake.identifiedConnections
+        val askedBefore      = connectionsAskingVersion(fake = fake)
+        val connected        = CountDownLatch(3)
+        val release          = CountDownLatch(1)
+        val clients          = (1 to 3).map { _ =>
+          val outcome = CompletableFuture[Either[ObsError, String]]()
+          Thread.ofVirtual().start { () =>
+            outcome.complete(connect(stack = stack, password = GatewayPassword) { session =>
+              val version = session.request(request = GetVersion())
+              connected.countDown()
+              release.await(TimeoutMillis, TimeUnit.MILLISECONDS): Unit
+              version.map(_.obsVersion)
+            }.flatten): Unit
+          }: Unit
+          outcome
+        }
+        try
+          connected.await(TimeoutMillis, TimeUnit.MILLISECONDS) shouldBe true
+          identifiedBefore >= 1 shouldBe true
+          fake.identifiedConnections shouldBe identifiedBefore + 3
+          connectionsAskingVersion(fake = fake) shouldBe askedBefore + 3
+        finally release.countDown()
+        clients.map(_.get(TimeoutMillis, TimeUnit.MILLISECONDS)) shouldBe Seq.fill(3)(Right("31.1.2"))
+        // A client that leaves ends its own OBS connection (SPEC 4.2 rule 8). Identified connections, because the
+        // agent's probe never identifies and may still be closing when the counts were taken.
+        eventually(deadline = deadline)(fake.identifiedConnections == identifiedBefore) shouldBe true
+      } shouldBe Right(())
     }
   }
 

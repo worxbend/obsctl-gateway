@@ -278,7 +278,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `e2e/`, `protocol/tunnel/`; `relay/` and `agent/` for integration fixes.
   - Accept: S1. Three clients connected at once each get their own OBS connection. S8 for this run. `./mill e2e.test.runMain com.worxbend.obsctl.e2e.LocalStack` serves a client against a given OBS URL.
   - Verify: `./mill e2e.test`.
-- [ ] **T1.15 LocalStack for the checkpoint** (S)
+- [x] **T1.15 LocalStack for the checkpoint** (S)
   - Do: the three findings the T1.12 reviewer left: a `--host` option (default 127.0.0.1) so that a phone or another machine on the same network can reach the stack, with the printed address naming a host such a client can use; a gateway password the owner chose is not printed, only where it came from; the three-client test no longer depends on the total number of OBS connections, which the agent's monitor connection will change.
   - Read: SPEC 5 (Logging), R2.
   - Depends: T1.12.
