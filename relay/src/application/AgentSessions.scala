@@ -37,14 +37,16 @@ final class AgentSessions(configuration: RelayConfigSource, random: SecureRandom
 
   def open(client: IdentifiedClient, session: ClientSession): UpstreamSession =
     val sessionId = SessionId.generate(random = random)
-    (eventMask(client = client), control.get()) match
-      case (Left(problem), _) => refuse(sessionId = sessionId, session = session, why = problem)
-      case (_, None) => refuse(sessionId = sessionId, session = session, why = "the agent has no control channel")
-      case (Right(mask), Some(channel)) =>
+    control.get() match
+      case None          => refuse(sessionId = sessionId, session = session, why = "the agent has no control channel")
+      case Some(channel) =>
         val _ = sessions.updateAndGet(_.updated(sessionId, Entry(session = session, link = Link.Unclaimed)))
-        channel.send(
-          message =
-            RelayMessage.OpenSession(sessionId = sessionId, rpcVersion = client.rpcVersion, eventSubscriptions = mask)
+        channel.send(message =
+          RelayMessage.OpenSession(
+            sessionId          = sessionId,
+            rpcVersion         = client.rpcVersion,
+            eventSubscriptions = client.eventSubscriptions,
+          )
         )
         expireLater(sessionId = sessionId)
     TunnelUpstream(sessionId = sessionId)
@@ -183,11 +185,6 @@ object AgentSessions:
   private val NormalClosure    = 1000
   private val CancelledReason  = "the session was cancelled"
   private val ClientLeftReason = "the client left"
-
-  /** The tunnel protocol carries `eventSubscriptions` as a 32-bit integer; every subscription OBS defines fits. */
-  private def eventMask(client: IdentifiedClient): Either[String, Option[Int]] = client.eventSubscriptions match
-    case Some(mask) if !mask.isValidInt => Left(s"eventSubscriptions $mask does not fit the tunnel protocol")
-    case other                          => Right(other.map(_.toInt))
 
   final private case class Entry(session: ClientSession, link: Link)
 

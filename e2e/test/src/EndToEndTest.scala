@@ -1,0 +1,156 @@
+package com.worxbend.obsctl.e2e
+
+import com.worxbend.obs.websocket.client.{
+  BatchResult,
+  EventSubscriptions,
+  Next,
+  ObsConfig,
+  ObsError,
+  ObsSession,
+  PasswordProvider,
+}
+import com.worxbend.obs.websocket.client.protocol.Event
+import com.worxbend.obs.websocket.client.protocol.requests.GetVersion
+import com.worxbend.obs.websocket.client.transport.sttp.SttpObsClient
+import com.worxbend.obsctl.kernel.Sensitive
+import com.worxbend.obsctl.testkit.FakeObsServer
+import java.util.concurrent.{CompletableFuture, CountDownLatch, TimeUnit}
+import scala.annotation.tailrec
+import wvlet.uni.test.*
+
+/** A real client library, `obs-websocket-client-sttp`, through the plain door, relay and agent to the fake OBS, all
+  * in this JVM (SPEC 10, End-to-end; S1, S8).
+  */
+class EndToEndTest extends UniTest:
+  private val GatewayPassword = "e2e-gateway-password-1f3a"
+  private val ObsPassword     = "e2e-obs-password-9c4d"
+  private val Environment     = Map(LocalStack.ObsPasswordVariable -> ObsPassword)
+
+  private val ScenesIntent      = 4L       // EventSubscription::Scenes, part of the client's default mask
+  private val InputActiveIntent = 1L << 17 // EventSubscription::InputActiveStateChanged, high volume, opt-in only
+  private val TimeoutMillis     = 10000L
+
+  private def withStack[A](body: RunningStack => A): A =
+    LocalStack
+      .run(
+        options         = StackOptions(obs = ObsTarget.Fake, plainPort = 0),
+        gatewayPassword = Sensitive(GatewayPassword),
+        environment     = Environment,
+      )(body)
+      .fold(problem => fail(problem), identity)
+
+  private def fakeOf(stack: RunningStack): FakeObsServer = stack.fakeObs.getOrElse(fail("the stack started no fake"))
+
+  private def connect[A](stack: RunningStack, password: String)(use: ObsSession => A): Either[ObsError, A] =
+    SttpObsClient.connect(config =
+      ObsConfig(uri = stack.clientUrl, passwordProvider = PasswordProvider.fixed(value = Some(password)))
+    )(use = use)
+
+  /** Repeats `attempt` until it holds; for what the fake applies on its own thread. */
+  @tailrec
+  private def eventually(deadline: Long)(attempt: => Boolean): Boolean =
+    if attempt then true
+    else if System.currentTimeMillis() > deadline then false
+    else
+      Thread.sleep(10)
+      eventually(deadline = deadline)(attempt)
+
+  private def deadline: Long = System.currentTimeMillis() + TimeoutMillis
+
+  private def nextEventType(next: Next[Event]): String = next match
+    case Next.Item(event) => event.eventType
+    case other            => fail(s"expected an event, got $other")
+
+  /** S1 as one client session: GetVersion, a RequestBatch, an event, Reidentify, and an event only Reidentify unlocks.
+    */
+  private def fullSession(stack: RunningStack): Either[ObsError, Seq[String]] =
+    val fake = fakeOf(stack)
+    connect(stack = stack, password = GatewayPassword) { session =>
+      for
+        version   <- session.request(request = GetVersion())
+        batch     <- session.batch(requests = Vector(GetVersion(), GetVersion()))
+        widened   <- EventSubscriptions.fromLong(value = EventSubscriptions.normal.value | InputActiveIntent)
+        eventSeen <- session.withRawEvents() { subscription =>
+                       fake.emit(
+                         eventType   = "CurrentProgramSceneChanged",
+                         eventIntent = ScenesIntent,
+                         eventData   =
+                           """{"sceneName":"Szene ü","sceneUuid":"6f1c"}""",
+                       ) shouldBe 1
+                       val beforeReidentify = nextEventType(next = subscription.next())
+                       session.reidentify(subscriptions = widened).fold(error => fail(error.toString), identity)
+                       // The fake delivers only once it has applied the Reidentify that came through the stack.
+                       eventually(deadline = deadline)(
+                         fake.emit(
+                           eventType   = "InputActiveStateChanged",
+                           eventIntent = InputActiveIntent,
+                           eventData   =
+                             """{"inputName":"Cam","inputUuid":"9e2b","videoActive":true}""",
+                         ) == 1
+                       ) shouldBe true
+                       Seq(beforeReidentify, nextEventType(next = subscription.next()))
+                     }
+      yield
+        version.obsVersion shouldBe "31.1.2"
+        batch shouldMatch
+          { case Vector(BatchResult.Completed("GetVersion", Right(_)), BatchResult.Completed(_, Right(_))) => }
+        eventSeen
+    }.flatten
+
+  test("S1: a real client connects through relay and agent, runs requests, a batch, Reidentify and receives events") {
+    withStack { stack =>
+      fullSession(stack = stack) shouldBe Right(Seq("CurrentProgramSceneChanged", "InputActiveStateChanged"))
+      val received = fakeOf(stack).received.map(_.text)
+      received.count(_.contains("\"op\":3")) shouldBe 1
+      received.count(_.contains("\"op\":8")) shouldBe 1
+    }
+  }
+
+  test("three clients connected at once each get their own OBS connection") {
+    withStack { stack =>
+      val fake      = fakeOf(stack)
+      val connected = CountDownLatch(3)
+      val release   = CountDownLatch(1)
+      val clients   = (1 to 3).map { _ =>
+        val outcome = CompletableFuture[Either[ObsError, String]]()
+        Thread.ofVirtual().start { () =>
+          outcome.complete(connect(stack = stack, password = GatewayPassword) { session =>
+            val version = session.request(request = GetVersion())
+            connected.countDown()
+            release.await(TimeoutMillis, TimeUnit.MILLISECONDS): Unit
+            version.map(_.obsVersion)
+          }.flatten): Unit
+        }: Unit
+        outcome
+      }
+      try
+        connected.await(TimeoutMillis, TimeUnit.MILLISECONDS) shouldBe true
+        fake.identifiedConnections shouldBe 3
+        fake.received.filter(_.text.contains("GetVersion")).map(_.connection).distinct.size shouldBe 3
+      finally release.countDown()
+      clients.map(_.get(TimeoutMillis, TimeUnit.MILLISECONDS)) shouldBe Seq.fill(3)(Right("31.1.2"))
+      // A client that leaves ends its own OBS connection (SPEC 4.2 rule 8).
+      eventually(deadline = deadline)(fake.openConnections == 0) shouldBe true
+    }
+  }
+
+  test("a wrong gateway password is closed with 4009 and never reaches OBS") {
+    withStack { stack =>
+      connect(stack = stack, password = "not-the-gateway-password")(_ => ()) shouldMatch {
+        case Left(ObsError.Authentication(_, Some(4009))) =>
+      }
+      fakeOf(stack).identifiedConnections shouldBe 0
+    }
+  }
+
+  test("S8: neither password appears in anything the stack logs during a run") {
+    val (_, lines) = LogCapture.during {
+      withStack { stack =>
+        fullSession(stack = stack).isRight shouldBe true
+        connect(stack = stack, password = "not-the-gateway-password")(_ => ()).isLeft shouldBe true
+      }
+    }
+    // The capture must see the stack's logs, or the scan below proves nothing.
+    lines.exists(_.contains("online; OBS reachable: true")) shouldBe true
+    lines.filter(line => line.contains(GatewayPassword) || line.contains(ObsPassword)) shouldBe Vector.empty
+  }

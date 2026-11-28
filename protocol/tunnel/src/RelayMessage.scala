@@ -7,8 +7,8 @@ import wvlet.uni.weaver.Weaver
 enum RelayMessage derives Weaver:
   case Welcome(limits: Limits, gatewayCertificates: Set[CertificateFingerprint])
 
-  /** No `eventSubscriptions` when the client's Identify had none (rule 4 of SPEC 4.3). */
-  case OpenSession(sessionId: SessionId, rpcVersion: Int, eventSubscriptions: Option[Int])
+  /** No `eventSubscriptions` when the client's Identify had none (rule 4 of SPEC 4.3). A 64-bit mask, as in Identify. */
+  case OpenSession(sessionId: SessionId, rpcVersion: Int, eventSubscriptions: Option[Long])
   case CancelSession(sessionId: SessionId)
   case TrustUpdate(gatewayCertificates: Set[CertificateFingerprint])
   case HeartbeatAck

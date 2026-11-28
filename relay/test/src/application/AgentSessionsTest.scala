@@ -90,7 +90,7 @@ class AgentSessionsTest extends UniTest:
     val _        = sessions.open(client = client.copy(eventSubscriptions = None), session = FakeSession())
     val messages = Seq(control.nextSent(), control.nextSent())
     messages shouldMatch {
-      case Seq(RelayMessage.OpenSession(first, 1, Some(65615)), RelayMessage.OpenSession(second, 1, None)) =>
+      case Seq(RelayMessage.OpenSession(first, 1, Some(65615L)), RelayMessage.OpenSession(second, 1, None)) =>
         first shouldNotBe second
     }
   }
@@ -106,14 +106,12 @@ class AgentSessionsTest extends UniTest:
     control.sent.isEmpty shouldBe true
   }
 
-  test("eventSubscriptions that do not fit the tunnel protocol fail the session without OpenSession") {
+  test("eventSubscriptions beyond 32 bits reach OpenSession unchanged") {
     val sessions = newSessions(yaml = ExampleYaml)
     val control  = FakeControl()
     sessions.greeted(channel = control)
-    val session  = FakeSession()
-    val _        = sessions.open(client = client.copy(eventSubscriptions = Some(1L << 40)), session = session)
-    session.nextHeard() shouldBe "failed"
-    control.sent.isEmpty shouldBe true
+    val _        = sessions.open(client = client.copy(eventSubscriptions = Some(1L << 40)), session = FakeSession())
+    control.nextSent() shouldMatch { case RelayMessage.OpenSession(_, 1, Some(mask)) => mask shouldBe (1L << 40) }
   }
 
   test("SessionReady after the data channel opened makes the client ready") {

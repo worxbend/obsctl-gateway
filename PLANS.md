@@ -94,7 +94,7 @@ The run also stops when no task is ready.
 Parallel lanes, as they follow from `Depends` and `Owns`:
 
 - Phase 0: after T0.0, together: T0.2, T0.3, T0.4, T0.5. Then T0.6 and T0.7 (both need the T0.3 note). T0.1 follows T0.8.
-- Phase 1: T1.1 → (T1.2 ∥ T1.4 ∥ T1.13) → (T1.3 ∥ T1.6 ∥ T1.14) → relay lane T1.7 → T1.10 → T1.11 ∥ agent lane T1.5 → T1.8 → T1.9; then T1.12.
+- Phase 1: T1.1 → (T1.2 ∥ T1.4 ∥ T1.13) → (T1.3 ∥ T1.6 ∥ T1.14) → relay lane T1.7 → T1.10 → T1.11 ∥ agent lane T1.5 → T1.8 → T1.9; then T1.12, then T1.15.
 - Phase 2: T2.8 → T2.1 → T2.2 → (T2.3 ∥ T2.4) → T2.5 → T2.6 → T2.7. T3.1 and T3.2 may run alongside.
 - Phase 3: relay lane T3.3 → T3.4 → T3.5 ∥ agent lane T3.6 → T3.7 → T3.8.
 - Phase 4: (T4.1 ∥ T4.3) → T4.2 → (T4.4 ∥ T4.5).
@@ -271,12 +271,19 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `relay/`.
   - Accept: frames arrive byte-identical in both directions, and none reaches the client before Identified. An unknown or already used session id is refused. Without `SessionReady` inside the budget the client is closed with 1011.
   - Verify: `./mill relay.test`.
-- [ ] **T1.12 End-to-end test** (M)
+- [x] **T1.12 End-to-end test** (M)
   - Do: two changes to `protocol.tunnel` that both sides asked for before the protocol freezes at CP1: `OpenSession.eventSubscriptions` becomes a 64-bit value like the one in Identify, and the `SessionEnded` message of SPEC 4.3 is added (codec and tests only; T2.1 uses it). Then, in `e2e` test sources, a `DirectGatewayDialer` and a runnable `LocalStack` (relay, agent and optionally `FakeObsServer` in one JVM, taking an OBS URL); tests driven by `obs-websocket-client-sttp`; a log capture that fails the test if the password appears.
   - Read: SPEC 10, S1, S8.
   - Depends: T1.9, T1.11.
   - Owns: `e2e/`, `protocol/tunnel/`; `relay/` and `agent/` for integration fixes.
   - Accept: S1. Three clients connected at once each get their own OBS connection. S8 for this run. `./mill e2e.test.runMain com.worxbend.obsctl.e2e.LocalStack` serves a client against a given OBS URL.
+  - Verify: `./mill e2e.test`.
+- [ ] **T1.15 LocalStack for the checkpoint** (S)
+  - Do: the three findings the T1.12 reviewer left: a `--host` option (default 127.0.0.1) so that a phone or another machine on the same network can reach the stack, with the printed address naming a host such a client can use; a gateway password the owner chose is not printed, only where it came from; the three-client test no longer depends on the total number of OBS connections, which the agent's monitor connection will change.
+  - Read: SPEC 5 (Logging), R2.
+  - Depends: T1.12.
+  - Owns: `e2e/`.
+  - Accept: With `--host` set to an address of this machine, a client connects through that address, and the printed address is that one. A gateway password taken from the environment does not appear in LocalStack's output. The three-client test passes with one more identified OBS connection open.
   - Verify: `./mill e2e.test`.
 
 - [ ] **CP1** — owner checkpoint. With the owner's permission to touch OBS: real obsctl → `LocalStack` → real OBS.
@@ -287,7 +294,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Do: move what the relay and the agent now hold as copies into the kernel: the stop signal and the check for unknown options and extra arguments. No behaviour changes.
   - Read: SPEC 4.7.
   - Depends: CP1.
-  - Owns: `kernel/`, `relay/`, `agent/`.
+  - Owns: `kernel/`, `relay/`, `agent/`, `e2e/`.
   - Accept: one implementation of each in the kernel, used by both executables; every existing test of `relay` and `agent` passes unchanged.
   - Verify: `./mill kernel.test + relay.test + agent.test`.
 - [ ] **T2.1 Close propagation** (M)

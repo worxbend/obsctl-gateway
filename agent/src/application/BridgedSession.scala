@@ -35,7 +35,7 @@ final private[application] class BridgedSession(
   /** Blocks until the session is bridged or has failed; the relay hears which over the control channel. */
   def establish(obs: ObsConnector, gateway: GatewayDialer): Unit =
     val obsRequest =
-      ObsSessionRequest(rpcVersion = request.rpcVersion, eventSubscriptions = request.eventSubscriptions.map(_.toLong))
+      ObsSessionRequest(rpcVersion = request.rpcVersion, eventSubscriptions = request.eventSubscriptions)
     obs.open(request = obsRequest, sink = ObsSide) match
       case Left(failure) =>
         if end(ending = Ending.Stopped, code = AgentCloseCode.GoingAway, reason = "OBS refused") then

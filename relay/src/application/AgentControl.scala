@@ -50,8 +50,8 @@ final class AgentControl(configuration: RelayConfigSource, events: ControlEvents
         events.sessionReady(sessionId = sessionId, negotiatedRpcVersion = negotiatedRpcVersion)
       case (Standing.Greeted, AgentMessage.SessionFailed(sessionId, reason)) =>
         events.sessionFailed(sessionId = sessionId, reason = reason)
-      // Handled by later tasks: heartbeats (T2.2) and TrustAck (T3.4).
-      case (Standing.Greeted, AgentMessage.Heartbeat | AgentMessage.TrustAck(_)) => ()
+      // Handled by later tasks: SessionEnded (T2.1), heartbeats (T2.2) and TrustAck (T3.4).
+      case (Standing.Greeted, _: AgentMessage.SessionEnded | AgentMessage.Heartbeat | AgentMessage.TrustAck(_)) => ()
 
   private def greet(channel: ControlChannel, hello: AgentMessage.AgentHello): Unit =
     if hello.protocolVersion != TunnelProtocol.Version then

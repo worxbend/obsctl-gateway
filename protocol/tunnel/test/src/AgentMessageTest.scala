@@ -19,9 +19,12 @@ class AgentMessageTest extends UniTest:
     "ObsStatusChanged with OBS versions"    -> ObsStatusChanged(obs = reachable),
     "ObsStatusChanged without OBS versions" -> ObsStatusChanged(obs = neverReached),
     "SessionReady"                          -> SessionReady(sessionId = sessionId, negotiatedRpcVersion = 1),
-    "TrustAck with two pins" -> TrustAck(gatewayCertificates = Set(relayCertificate, nextRelayCertificate)),
-    "TrustAck with no pins"  -> TrustAck(gatewayCertificates = Set.empty),
-    "Heartbeat"              -> Heartbeat,
+    "SessionEnded with OBS's code"          ->
+      SessionEnded(sessionId = sessionId, code = Some(4008), reason = "second Identify"),
+    "SessionEnded without a code" -> SessionEnded(sessionId = sessionId, code = None, reason = ""),
+    "TrustAck with two pins"      -> TrustAck(gatewayCertificates = Set(relayCertificate, nextRelayCertificate)),
+    "TrustAck with no pins"       -> TrustAck(gatewayCertificates = Set.empty),
+    "Heartbeat"                   -> Heartbeat,
   ) ++ SessionFailure.values.toSeq.map(reason =>
     s"SessionFailed for $reason" -> SessionFailed(sessionId = sessionId, reason = reason)
   )
@@ -33,12 +36,26 @@ class AgentMessageTest extends UniTest:
 
   test("every message carries its SPEC 4.3 name as @type") {
     samples.map((_, message) => typeTag(message.toJson)).distinct.sorted shouldBe
-      Seq("AgentHello", "Heartbeat", "ObsStatusChanged", "SessionFailed", "SessionReady", "TrustAck")
+      Seq("AgentHello", "Heartbeat", "ObsStatusChanged", "SessionEnded", "SessionFailed", "SessionReady", "TrustAck")
   }
 
   test("absent OBS versions decode as None") {
     AgentMessage.fromJson("""{"@type":"ObsStatusChanged","obs":{"reachable":false}}""") shouldBe
       Right(ObsStatusChanged(obs = neverReached))
+  }
+
+  test("an absent or null SessionEnded code decodes as None") {
+    for codeField <- Seq("", ""","code":null""") do
+      AgentMessage.fromJson(
+        s"""{"@type":"SessionEnded","sessionId":"$sessionIdText"$codeField,"reason":"gone"}"""
+      ) shouldBe
+        Right(SessionEnded(sessionId = sessionId, code = None, reason = "gone"))
+  }
+
+  test("a SessionEnded without a reason is a decode error naming the field") {
+    AgentMessage.fromJson(s"""{"@type":"SessionEnded","sessionId":"$sessionIdText","code":1000}""") shouldMatch {
+      case Left(ControlDecodeError.Malformed(message)) => message shouldContain "'reason'"
+    }
   }
 
   test("an unknown message type is a decode error naming the type") {

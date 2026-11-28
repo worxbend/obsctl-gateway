@@ -15,6 +15,11 @@ class RelayMessageTest extends UniTest:
       rpcVersion         = 1,
       eventSubscriptions = Some(65615),
     ),
+    "OpenSession with a mask beyond 32 bits" -> OpenSession(
+      sessionId          = sessionId,
+      rpcVersion         = 1,
+      eventSubscriptions = Some(1L << 40),
+    ),
     "OpenSession without eventSubscriptions" -> OpenSession(
       sessionId          = sessionId,
       rpcVersion         = 1,
@@ -44,6 +49,18 @@ class RelayMessageTest extends UniTest:
   test("an absent eventSubscriptions decodes as None") {
     RelayMessage.fromJson(s"""{"@type":"OpenSession","sessionId":"$sessionIdText","rpcVersion":1}""") shouldBe
       Right(OpenSession(sessionId = sessionId, rpcVersion = 1, eventSubscriptions = None))
+  }
+
+  test("a null eventSubscriptions decodes as None") {
+    RelayMessage.fromJson(
+      s"""{"@type":"OpenSession","sessionId":"$sessionIdText","rpcVersion":1,"eventSubscriptions":null}"""
+    ) shouldBe Right(OpenSession(sessionId = sessionId, rpcVersion = 1, eventSubscriptions = None))
+  }
+
+  test("an eventSubscriptions of 64 bits keeps every bit") {
+    RelayMessage.fromJson(
+      s"""{"@type":"OpenSession","sessionId":"$sessionIdText","rpcVersion":1,"eventSubscriptions":${Long.MaxValue}}"""
+    ) shouldBe Right(OpenSession(sessionId = sessionId, rpcVersion = 1, eventSubscriptions = Some(Long.MaxValue)))
   }
 
   test("an unknown message type is a decode error naming the type") {
