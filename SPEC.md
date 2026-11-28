@@ -116,7 +116,7 @@ Rules:
 5. **OBS only after authentication.** The upstream OBS session is opened only for an authenticated client. The agent identifies to OBS with the client's `rpcVersion` and `eventSubscriptions` and the OBS password it holds.
 6. **Opaque after Identified.** The relay and the agent do not parse later frames. Request ids, batches, Reidentify, `eventIntent` and status codes pass byte-for-byte (F4). The one exception: a binary frame from a client closes its session with 4002 at any time, as OBS does on a JSON session; the data channel carries text only.
 7. **One session, one OBS connection, one data channel.** A slow consumer blocks only its own session; a session that exceeds its buffer limit, or whose write stalls for `write_timeout_ms`, is ended with 1013 (a peer that has stopped reading sees only the connection drop, F19), and a message over the size limit closes its session with 1009. A session counts toward `max_sessions` from the 101 response until its socket closes; it is pending until Identified.
-8. **Closing.** An OBS close code is forwarded to the client unchanged; an OBS connection lost without a close frame closes the client with 1012. A client close ends the OBS connection. Loss of the agent's control channel and a relay shutdown close all sessions with 1012; switching the plain door off closes its sessions with 1012. Removing a client's certificate closes that client's sessions with 4011 within 5 s. Removing the agent's certificate closes its control and data channels with 1008 and all client sessions with 1012 within 5 s. The relay uses 4009, 4010 and 4011 only with their protocol meaning.
+8. **Closing.** An OBS close code is forwarded to the client unchanged; an OBS connection lost without a close frame closes the client with 1012 (4.3 rule 9 says how the code reaches the relay). A client close ends the OBS connection. Loss of the agent's control channel and a relay shutdown close all sessions with 1012; switching the plain door off closes its sessions with 1012. Removing a client's certificate closes that client's sessions with 4011 within 5 s. Removing the agent's certificate closes its control and data channels with 1008 and all client sessions with 1012 within 5 s. The relay uses 4009, 4010 and 4011 only with their protocol meaning.
 9. **Late failure.** If the upstream session cannot be opened within the budget after a successful Identify, the client is closed with 1011. Rule 2 makes this rare.
 
 ### 4.3 Agent tunnel
@@ -137,11 +137,12 @@ Control messages, protocol version 1:
 | agent → relay | `AgentHello` | `protocolVersion`, `agentVersion`, `obs: ObsStatus` |
 | agent → relay | `ObsStatusChanged` | `obs: ObsStatus` (`reachable`, `obsStudioVersion`, `obsWebSocketVersion`, `rpcVersion`) |
 | agent → relay | `SessionReady` | `sessionId`, `negotiatedRpcVersion` |
+| agent → relay | `SessionEnded` | `sessionId`, `code` (the close code OBS sent; absent when the OBS connection dropped without one), `reason` |
 | agent → relay | `SessionFailed` | `sessionId`, `reason` (`ObsUnreachable`, `ObsAuthFailed`, `ObsRejected`, `Timeout`, `Internal`) |
 | agent → relay | `TrustAck` | `gatewayCertificates` (the pin set the agent now holds) |
 | agent → relay | `Heartbeat` | — |
 | relay → agent | `Welcome` | `limits`, `gatewayCertificates` |
-| relay → agent | `OpenSession` | `sessionId` (128 random bits), `rpcVersion`, `eventSubscriptions` (optional) |
+| relay → agent | `OpenSession` | `sessionId` (128 random bits), `rpcVersion`, `eventSubscriptions` (optional; a 64-bit integer, as in Identify) |
 | relay → agent | `CancelSession` | `sessionId` |
 | relay → agent | `TrustUpdate` | `gatewayCertificates` (the complete pin set the agent must hold) |
 | relay → agent | `HeartbeatAck` | — |
@@ -161,6 +162,8 @@ Rules both sides rely on:
 6. The agent applies a pin set from `Welcome` or `TrustUpdate` only if it is not empty and contains the fingerprint of the certificate on the connection that delivered it. Otherwise it keeps its own set, logs the refusal, and answers `TrustAck` with the set it holds.
 7. Liveness of the control channel is ours, not Uni's (F20). The agent sends `Heartbeat` every `ping_interval_ms` (it learns the value from `Welcome.limits`) and the relay answers `HeartbeatAck`. After three intervals without an answer the agent treats the relay as lost, closes its channels and reconnects. After three intervals without a `Heartbeat` the relay treats the agent as lost and closes its sessions with 1012.
 8. The relay answers `AgentHello` with `Welcome`; the agent counts as online from then on. A control frame the relay cannot read, a binary frame, a message before `AgentHello`, and an `AgentHello` with another `protocolVersion` close the channel with 1002. A control channel replaced by a newer one is closed with 1000. Where the agent has to refuse a frame, it closes with 1008, because the JDK WebSocket client cannot send 1002 or 1003.
+9. When the OBS connection of a paired session ends, the agent sends `SessionEnded` with OBS's close code and then closes the data channel. The relay closes the client with that code, or with 1012 when there is none. The code travels in the message because the agent's WebSocket client can send only a few close codes itself. A data channel that closes without a `SessionEnded` closes the client with 1012. If OBS closes after its Identified but before `SessionReady`, the agent sends `SessionFailed(ObsUnreachable)` and closes the data channel if it was open.
+10. The data route answers before the upgrade: 403 when the fingerprint is not the agent's (checked first, so that session ids cannot be probed), 400 for a missing, repeated or malformed `X-Obsctl-Session`, 404 when no session with that id is waiting for its channel.
 
 One data channel per session, not one multiplexed socket: Uni's server writes are blocking and have no
 backpressure API (F10), so separate sockets give per-session TCP backpressure and no head-of-line
@@ -292,7 +295,7 @@ com.worxbend.obsctl.<relay|agent>
 | Concern | Approach |
 | --- | --- |
 | Dependency injection | Uni `Design` is the only composition root; constructor injection; lifecycle hooks start and stop listeners. Tests override bindings. |
-| Session handshake | An explicit state machine (`AwaitingIdentify → Opening → Relaying → Closed`) as a sealed ADT, pure and unit-tested without sockets. |
+| Session handshake | An explicit state machine (`AwaitingIdentify → Opening → Releasing → Relaying → Closed`; `Releasing` is the moment Identified and the held frames go out) as a sealed ADT, pure and unit-tested without sockets. |
 | Expected errors | `Either` with error enums in domain and application code, mapped once at the edge of the module to an HTTP status or a close code. |
 | Protocol library | Wrapped in `protocol.obs` (anti-corruption layer). In main sources no other module imports `com.worxbend.obs.websocket.client` types; tests in `testkit` and `e2e` may use the client library. |
 | Configuration | An immutable snapshot value. Reload builds a new snapshot and swaps it; components read the current snapshot through a port. |

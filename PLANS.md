@@ -272,10 +272,10 @@ One client session over the plain door, from a real client library to a fake OBS
   - Accept: frames arrive byte-identical in both directions, and none reaches the client before Identified. An unknown or already used session id is refused. Without `SessionReady` inside the budget the client is closed with 1011.
   - Verify: `./mill relay.test`.
 - [ ] **T1.12 End-to-end test** (M)
-  - Do: in `e2e` test sources, a `DirectGatewayDialer` and a runnable `LocalStack` (relay, agent and optionally `FakeObsServer` in one JVM, taking an OBS URL); tests driven by `obs-websocket-client-sttp`; a log capture that fails the test if the password appears.
+  - Do: two changes to `protocol.tunnel` that both sides asked for before the protocol freezes at CP1: `OpenSession.eventSubscriptions` becomes a 64-bit value like the one in Identify, and the `SessionEnded` message of SPEC 4.3 is added (codec and tests only; T2.1 uses it). Then, in `e2e` test sources, a `DirectGatewayDialer` and a runnable `LocalStack` (relay, agent and optionally `FakeObsServer` in one JVM, taking an OBS URL); tests driven by `obs-websocket-client-sttp`; a log capture that fails the test if the password appears.
   - Read: SPEC 10, S1, S8.
   - Depends: T1.9, T1.11.
-  - Owns: `e2e/`; `relay/` and `agent/` for integration fixes.
+  - Owns: `e2e/`, `protocol/tunnel/`; `relay/` and `agent/` for integration fixes.
   - Accept: S1. Three clients connected at once each get their own OBS connection. S8 for this run. `./mill e2e.test.runMain com.worxbend.obsctl.e2e.LocalStack` serves a client against a given OBS URL.
   - Verify: `./mill e2e.test`.
 
@@ -291,14 +291,14 @@ One client session over the plain door, from a real client library to a fake OBS
   - Accept: one implementation of each in the kernel, used by both executables; every existing test of `relay` and `agent` passes unchanged.
   - Verify: `./mill kernel.test + relay.test + agent.test`.
 - [ ] **T2.1 Close propagation** (M)
-  - Do: SPEC 4.2 rule 8, except the two certificate removals and the plain-door switch.
-  - Read: SPEC 4.2 rule 8, S2, S4.
+  - Do: SPEC 4.2 rule 8, except the two certificate removals and the plain-door switch, with `SessionEnded` carrying OBS's close code (SPEC 4.3 rule 9); a close the relay itself starts on a data channel, such as the 1003 for a binary frame, reaches the client as 1011, not as that code. From the T1.11 review: remove the unused test helpers and fix the test name that claims a timeout check.
+  - Read: SPEC 4.2 rule 8, 4.3 (rule 9), S2, S4.
   - Depends: T1.12, T2.8.
   - Owns: `relay/`, `agent/`, `e2e/`.
   - Accept: an OBS close code reaches the client unchanged, including 4008 after a second Identify (S2). An OBS connection lost without a close frame closes the client with 1012. A client close ends the OBS connection. Losing the control channel closes every session with 1012.
   - Verify: `./mill e2e.test`.
 - [ ] **T2.2 Timeouts and liveness** (M)
-  - Do: the Identify timeout; the session-open budget; `Heartbeat` and `HeartbeatAck` on the control channel; Uni's ping towards clients and on data channels; closing on a dead peer.
+  - Do: from the T1.11 review, the session-open timer starts before `OpenSession` is sent, so that a failed send cannot leave the session waiting for good; the Identify timeout; the session-open budget; `Heartbeat` and `HeartbeatAck` on the control channel; Uni's ping towards clients and on data channels; closing on a dead peer.
   - Read: SPEC 4.2 rules 4 and 9, 4.3 (rule 7), 4.5 (limits), F7, F8, F20, the T0.5 note.
   - Depends: T2.1.
   - Owns: `relay/`, `agent/`.
@@ -312,7 +312,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Accept: an oversized message ends only its own session, with 1009. A reader that stops reading has only its own session ended, within `write_timeout_ms` plus a margin, and memory stays bounded in the test. An upgrade beyond either limit gets 503.
   - Verify: `./mill relay.test`.
 - [ ] **T2.4 Agent resilience** (M)
-  - Do: reconnect to the relay and to OBS with capped backoff and jitter; the OBS monitor connection with `ObsStatusChanged`; an explicit bound on what it queues towards the relay and towards OBS, because Uni's client send never blocks; clean shutdown.
+  - Do: from the T1.9 review: a defect after `SessionReady` no longer sends `SessionFailed`; tests for OBS closing between Identified and `SessionReady` and for `CancelSession` while a session is still opening; one synchronisation scheme in `BridgedSession`, not a lock and an atomic reference together. Then: reconnect to the relay and to OBS with capped backoff and jitter; the OBS monitor connection with `ObsStatusChanged`; an explicit bound on what it queues towards the relay and towards OBS, because Uni's client send never blocks; clean shutdown.
   - Read: SPEC 4.3 (last paragraph), 4.7 (Resilience), F19, S3.
   - Depends: T2.2.
   - Owns: `agent/`, `e2e/`.
