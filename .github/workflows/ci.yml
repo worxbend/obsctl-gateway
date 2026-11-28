@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, "phase-*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  gates:
+    name: Gates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      # Also run the Docker, timing and soak tests (SPEC 10).
+      OBSCTL_SLOW: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Mill downloads its own launcher, JDK and dependencies; keep them between runs.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/mill
+            ~/.cache/coursier
+          key: mill-${{ runner.os }}-${{ hashFiles('mill', 'build.mill', '**/package.mill', '**/package.mill.yaml') }}
+          restore-keys: mill-${{ runner.os }}-
+
+      - name: Docker is available
+        run: docker version --format 'Docker {{.Server.Version}}'
+
+      - name: Compile
+        run: ./mill __.compile
+
+      - name: Test
+        run: ./mill __.test
+
+      - name: Format
+        run: ./mill mill.scalalib.scalafmt/checkFormatAll
