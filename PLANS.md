@@ -124,8 +124,8 @@ Sizes: S = 1–2 files, M = 3–5 files. Every task is also done only when the t
   - Do: house scalafmt settings (120 columns, trailing commas); README skeleton; CI workflow running the three gates with `OBSCTL_SLOW=1`, Docker available and actions pinned by commit; configuration for automated dependency update pull requests from a tool that reads `build.mill`.
   - Read: SPEC 6, 7.
   - Depends: T0.8.
-  - Owns: `.scalafmt.conf`, `.github/`, `README.md`.
-  - Accept: CI is green on the pull request of this task. A mis-formatted file fails CI. The update tool's configuration is valid and its workflow completes one manual run; anything only the owner can enable is listed for checkpoint 0.
+  - Owns: `.scalafmt.conf`, `.github/`, `README.md`; formatting-only changes to existing build files if the new settings require them.
+  - Accept: CI is green on the pull request of this task (against `phase-0`). A mis-formatted file fails CI. The update tool's configuration passes the tool's own validation; its first real run can only happen once the workflow is on `main`, so it is checked after the checkpoint 0 pull request merges. Anything only the owner can enable is listed in the task report.
   - Verify: the three gates; links to the CI runs.
 - [x] **T0.2 Decision records** (S)
   - Do: one ADR per decision D1–D14 (context, decision, alternatives, consequences) and an index.
