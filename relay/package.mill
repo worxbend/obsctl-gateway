@@ -1,0 +1,14 @@
+package build.relay
+
+import mill.*
+import mill.scalalib.*
+
+/** The gateway: accepts clients and the agent tunnel, moves frames. */
+object `package` extends build.ObsctlScalaModule {
+  def moduleDeps = Seq(build.kernel, build.protocol.obs, build.protocol.tunnel)
+  def mainClass = Some("com.worxbend.obsctl.relay.Main")
+
+  object test extends UniTests {
+    def moduleDeps = super.moduleDeps ++ Seq(build.testkit)
+  }
+}

@@ -1,0 +1,17 @@
+package build.agent
+
+import mill.*
+import mill.scalalib.*
+import mill.javalib.NativeImageModule
+
+/** OBS host daemon. JVM code; `agent.nativeImage` builds the single-file binary. */
+object `package` extends build.ObsctlScalaModule, NativeImageModule {
+  def moduleDeps = Seq(build.kernel, build.protocol.obs, build.protocol.tunnel)
+  def mainClass = Some("com.worxbend.obsctl.agent.Main")
+  def jvmVersion = build.Versions.graalVm
+  def nativeImageOptions = Seq("--no-fallback")
+
+  object test extends UniTests {
+    def moduleDeps = super.moduleDeps ++ Seq(build.testkit)
+  }
+}

@@ -1,0 +1,5 @@
+extends: build.ObsctlScalaModule
+moduleDeps: [build.kernel]
+
+object test:
+  extends: build.protocol.tunnel.UniTests
