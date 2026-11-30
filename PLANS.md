@@ -1,6 +1,6 @@
 # Plan: obsctl-gateway
 
-**Status: approved 2026-11-28. Phase 1 is built and on `main`; checkpoint 1 awaits the owner's check.**
+**Status: approved 2026-11-28. Phase 2 is current. Checkpoint 1 was approved 2026-11-30 without the live OBS check; the owner said to start phase 2. R2 stays open until that check.**
 
 [GOALS.md](GOALS.md) says why; [SPEC.md](SPEC.md) says what. This file says in which order, and how
 agents work it. Task ids, spec section numbers (`SPEC 4.2`), findings (`F5`), decisions (`D6`), risks
@@ -107,7 +107,7 @@ Parallel lanes, as they follow from `Depends` and `Owns`:
 - Build skeleton with every module of SPEC 8 wired, including test modules and the `spikes/` group file; the three gates pass. `LICENSE` (MIT). No application code.
 - An independent review of these documents; its 25 findings are applied.
 - Phase 0: decision records and all five spikes; their results are in SPEC 3 (F17–F22) and summarised in `docs/checkpoints/CP0.md`. The repository is published and CI runs (T0.8, T0.1).
-- Phase 1: all fifteen tasks are merged on `phase-1`; relay and agent run together end to end against a fake OBS. See `docs/checkpoints/CP1.md`.
+- Phase 1: all fifteen tasks are on `main`; relay and agent run together end to end against a fake OBS. See `docs/checkpoints/CP1.md`. Checkpoint 1 was approved 2026-11-30 without the live OBS check.
 
 ## 4. Tasks
 
@@ -286,7 +286,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Accept: With `--host` set to an address of this machine, a client connects through that address, and the printed address is that one. A gateway password taken from the environment does not appear in LocalStack's output. The three-client test passes with one more identified OBS connection open.
   - Verify: `./mill e2e.test`.
 
-- [ ] **CP1** — owner checkpoint. With the owner's permission to touch OBS: real obsctl → `LocalStack` → real OBS. The steps are in `docs/checkpoints/CP1.md`.
+- [x] **CP1** — owner checkpoint, approved 2026-11-30 ("start phase 2"). The live obsctl check in `docs/checkpoints/CP1.md` was not run. R2 stays open until it is.
 
 ### Phase 2: Robust data plane
 

@@ -1,9 +1,10 @@
 # Checkpoint 1: walking skeleton
 
-Date: 2026-11-28. Owner checkpoint: the run stops here until the owner approves.
+Date: 2026-11-28. Owner checkpoint: approved 2026-11-30.
 
 The owner asked on 2026-11-28 for all commits to go directly to `main`, so phase 1 is on `main` already and
-the pull request that carried it is closed. The check below is still the owner's to run.
+the pull request that carried it is closed. On 2026-11-30 the owner said to start phase 2. The live check
+below was not run. R2 stays open until it is.
 
 ## What the owner is asked to do
 
