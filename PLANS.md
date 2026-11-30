@@ -297,7 +297,8 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `kernel/`, `relay/`, `agent/`, `e2e/`.
   - Accept: one implementation of each in the kernel, used by both executables; every existing test of `relay` and `agent` passes unchanged.
   - Verify: `./mill kernel.test + relay.test + agent.test`.
-- [ ] **T2.1 Close propagation** (M)
+- [!] **T2.1 Close propagation** (M)
+  - Blocked: two reviews without a clean verdict. A data-channel close while the link is still Claimed or Attached calls `upstreamClosed` during Opening, so the client gets 1011 and a later `SessionEnded` is dropped (`AgentSessions.scala` non-paired `dataClosed` case, commit `ca4ccc4` on `t2.1-close-propagation`). Needs one more fix round. Waiting on the owner.
   - Do: SPEC 4.2 rule 8, except the two certificate removals and the plain-door switch, with `SessionEnded` carrying OBS's close code (SPEC 4.3 rule 9); a close the relay itself starts on a data channel, such as the 1003 for a binary frame, reaches the client as 1011, not as that code. From the T1.11 review: remove the unused test helpers and fix the test name that claims a timeout check.
   - Read: SPEC 4.2 rule 8, 4.3 (rule 9), S2, S4.
   - Depends: T1.12, T2.8.
