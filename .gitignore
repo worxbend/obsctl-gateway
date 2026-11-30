@@ -5,3 +5,10 @@ out/
 .bloop/
 .vscode/
 .claude/worktrees/
+
+# Key material stays out of git. The fixtures under testkit/resources/certs are
+# the exception: tests load those fixed identities instead of generating keys.
+*.key
+*.p12
+!testkit/resources/certs/*.key
+!testkit/resources/certs/*.p12
