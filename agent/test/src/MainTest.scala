@@ -1,8 +1,9 @@
 package com.worxbend.obsctl.agent
 
 import com.worxbend.obsctl.agent.AgentConfigFixture.{withConfigFile, AgentText, Environment, ExampleYaml}
-import com.worxbend.obsctl.agent.adapter.{NoGatewayDialer, StopSignal}
+import com.worxbend.obsctl.agent.adapter.NoGatewayDialer
 import com.worxbend.obsctl.agent.domain.GatewayDialer
+import com.worxbend.obsctl.kernel.StopSignal
 import com.worxbend.obsctl.protocol.tunnel.AgentMessage
 import java.io.{ByteArrayOutputStream, PrintStream}
 import java.net.ServerSocket

@@ -1,5 +1,6 @@
 package com.worxbend.obsctl.relay
 
+import com.worxbend.obsctl.kernel.StopSignal
 import com.worxbend.obsctl.relay.RelayConfigFixture.{
   withConfigFile,
   AgentText,
@@ -9,7 +10,6 @@ import com.worxbend.obsctl.relay.RelayConfigFixture.{
   LoopbackYaml,
   Password,
 }
-import com.worxbend.obsctl.relay.adapter.StopSignal
 import java.io.{ByteArrayOutputStream, PrintStream}
 import java.net.{InetAddress, ServerSocket}
 import java.nio.charset.StandardCharsets.UTF_8

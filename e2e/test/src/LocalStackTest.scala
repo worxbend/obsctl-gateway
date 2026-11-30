@@ -3,8 +3,7 @@ package com.worxbend.obsctl.e2e
 import com.worxbend.obs.websocket.client.{ObsConfig, ObsError, PasswordProvider}
 import com.worxbend.obs.websocket.client.protocol.requests.GetVersion
 import com.worxbend.obs.websocket.client.transport.sttp.SttpObsClient
-import com.worxbend.obsctl.kernel.Sensitive
-import com.worxbend.obsctl.relay.adapter.StopSignal
+import com.worxbend.obsctl.kernel.{Sensitive, StopSignal}
 import com.worxbend.obsctl.testkit.{FakeObsServer, FakeObsSettings}
 import java.io.{ByteArrayOutputStream, PrintStream}
 import java.net.{Inet4Address, NetworkInterface}

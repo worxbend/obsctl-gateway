@@ -1,13 +1,7 @@
 package com.worxbend.obsctl.relay
 
-import com.worxbend.obsctl.relay.adapter.{
-  ListenerFailed,
-  RelayCli,
-  RelayCommand,
-  RelayConfigReader,
-  RelayListeners,
-  StopSignal,
-}
+import com.worxbend.obsctl.kernel.StopSignal
+import com.worxbend.obsctl.relay.adapter.{ListenerFailed, RelayCli, RelayCommand, RelayConfigReader, RelayListeners}
 import com.worxbend.obsctl.relay.application.DescribeConfiguration
 import com.worxbend.obsctl.relay.domain.RelayConfig
 import java.io.PrintStream

@@ -1,8 +1,9 @@
 package com.worxbend.obsctl.agent
 
-import com.worxbend.obsctl.agent.adapter.{AgentCli, AgentCommand, AgentConfigReader, NoGatewayDialer, StopSignal}
+import com.worxbend.obsctl.agent.adapter.{AgentCli, AgentCommand, AgentConfigReader, NoGatewayDialer}
 import com.worxbend.obsctl.agent.application.RelayControl
 import com.worxbend.obsctl.agent.domain.{AgentConfig, GatewayDialer}
+import com.worxbend.obsctl.kernel.StopSignal
 import java.io.PrintStream
 import java.nio.file.Path
 

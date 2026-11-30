@@ -4,10 +4,10 @@ import com.worxbend.obsctl.agent.AgentDesign
 import com.worxbend.obsctl.agent.adapter.AgentConfigReader
 import com.worxbend.obsctl.agent.application.RelayControl
 import com.worxbend.obsctl.agent.domain.AgentConfig
-import com.worxbend.obsctl.kernel.{CertificateFingerprint, Sensitive}
+import com.worxbend.obsctl.kernel.{CertificateFingerprint, Sensitive, StopSignal}
 import com.worxbend.obsctl.protocol.tunnel.ObsStatus
 import com.worxbend.obsctl.relay.RelayDesign
-import com.worxbend.obsctl.relay.adapter.{ListenerFailed, RelayConfigReader, RelayListeners, StopSignal}
+import com.worxbend.obsctl.relay.adapter.{ListenerFailed, RelayConfigReader, RelayListeners}
 import com.worxbend.obsctl.relay.domain.RelayConfig
 import com.worxbend.obsctl.testkit.{FakeObsServer, FakeObsSettings}
 import java.io.PrintStream

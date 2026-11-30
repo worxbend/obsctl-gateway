@@ -1,4 +1,4 @@
-package com.worxbend.obsctl.relay.adapter
+package com.worxbend.obsctl.kernel
 
 import java.util.concurrent.CountDownLatch
 
@@ -16,8 +16,8 @@ final class StopSignal:
   def awaitFinished(): Unit = finished.await()
 
 object StopSignal:
-  /** Requested when the JVM begins to terminate (SIGTERM, SIGINT); the JVM then waits until the command finished, so
-    * the listeners are stopped before it exits.
+  /** Requested when the JVM begins to terminate (SIGTERM, SIGINT). The JVM waits until the command has finished, so
+    * work stops before the process exits.
     */
   def onTermination(): StopSignal =
     val signal = StopSignal()
