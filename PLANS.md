@@ -290,7 +290,7 @@ One client session over the plain door, from a real client library to a fake OBS
 
 ### Phase 2: Robust data plane
 
-- [ ] **T2.8 Shared command-line helpers** (S)
+- [x] **T2.8 Shared command-line helpers** (S)
   - Do: move what the relay and the agent now hold as copies into the kernel: the stop signal and the check for unknown options and extra arguments. No behaviour changes.
   - Read: SPEC 4.7.
   - Depends: CP1.
@@ -351,7 +351,7 @@ One client session over the plain door, from a real client library to a fake OBS
 
 ### Phase 3: Certificates and rotation
 
-- [ ] **T3.1 Certificate script and test certificates** (S) — may run alongside phase 2
+- [x] **T3.1 Certificate script and test certificates** (S) — may run alongside phase 2
   - Do: `deploy/certs/new-cert.sh`, which creates a key, a self-signed certificate and a PKCS#12 file for a relay (with the IP address as subject alternative name), an agent or a client; test certificates with a far expiry date for one relay, one agent, two clients and one stranger; ignore rules that keep key material outside the test directory out of git.
   - Read: SPEC 4.6 (last paragraph), 5 (Private keys), 10 (last paragraph).
   - Depends: CP1.
