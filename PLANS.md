@@ -359,7 +359,8 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `deploy/certs/`, `testkit/resources/certs/`, `.gitignore`.
   - Accept: the script produces all three files for each role, and the relay certificate lists the IP address. The test certificates load with the JDK. A `.key` or `.p12` file elsewhere in the tree is ignored by git.
   - Verify: the script run, shown in the task report.
-- [ ] **T3.2 Kernel: certificate reading and client TLS** (M) — may run alongside phase 2
+- [!] **T3.2 Kernel: certificate reading and client TLS** (M) — may run alongside phase 2
+  - Blocked: two reviews without a clean verdict. Socket handshakes refuse a removed pin, including the late-ticket order. `SSLContext.createSSLEngine(host, port)` still resumes after the pin is removed and carries application data (`ClientTls.scala` `engineCreateSSLEngine`, commit `c233324` on `t3.2-client-tls`). JDK `HttpClient` uses that factory. Needs one more fix round. Waiting on the owner.
   - Do: compute a fingerprint from a PEM certificate and read its expiry date; load a PKCS#12 identity; a trust manager, extending `X509ExtendedTrustManager`, that reads the current pin set from a supplier at every handshake; an `SSLContext` built from identity and trust manager.
   - Read: SPEC 4.4, 4.5 (Agent pin set), 5 (Private keys), F14, F17, R6, the T0.3 note.
   - Depends: T1.1, T3.1.
