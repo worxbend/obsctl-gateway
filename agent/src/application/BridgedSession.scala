@@ -58,9 +58,7 @@ final private[application] class BridgedSession(
           reply(AgentMessage.SessionFailed(sessionId = sessionId, reason = SessionFailure.Internal))
       case Right(link) =>
         // Rule 2: the data channel is open before the relay hears `SessionReady`.
-        if attach(link = link) then
-          reply(AgentMessage.SessionReady(sessionId = sessionId, negotiatedRpcVersion = pipe.negotiatedRpcVersion))
-        else reportEarlyEnd()
+        if attach(link = link) then announce(pipe = pipe) else reportEarlyEnd()
 
   /** False when the session ended while OBS was being opened; the pipe is then closed with the code it ended with. */
   private def adopt(pipe: ObsPipe): Boolean = guarded:
@@ -71,20 +69,30 @@ final private[application] class BridgedSession(
       case Phase.Ended(_, code, reason) =>
         pipe.close(code = AgentCloseCode.sendable(code), reason = reason)
         false
-      case Phase.Bridging(_, _) => throw IllegalStateException("a session adopts its OBS connection once")
+      case Phase.Bridging(_, _, _) => throw IllegalStateException("a session adopts its OBS connection once")
 
   /** Sends what OBS said so far, then bridges. False when the session ended while the channel was being opened. */
   private def attach(link: GatewayLink): Boolean = guarded:
     phase.get() match
       case Phase.Opening(Some(pipe), early) =>
         early.foreach(frame => link.send(frame))
-        phase.set(Phase.Bridging(pipe = pipe, link = link))
+        phase.set(Phase.Bridging(pipe = pipe, link = link, announced = false))
         true
       case Phase.Ended(ending, code, reason) =>
         if ending != Ending.DataChannelClosed then link.close(code = AgentCloseCode.sendable(code), reason = reason)
         false
-      case Phase.Opening(None, _) | Phase.Bridging(_, _) =>
+      case Phase.Opening(None, _) | Phase.Bridging(_, _, _) =>
         throw IllegalStateException("a session attaches its data channel once, after its OBS connection")
+
+  /** Tells the relay the session is ready, unless OBS closed between attaching the data channel and here. */
+  private def announce(pipe: ObsPipe): Unit = guarded:
+    phase.get() match
+      case current @ Phase.Bridging(_, _, false) =>
+        phase.set(current.copy(announced = true))
+        reply(AgentMessage.SessionReady(sessionId = sessionId, negotiatedRpcVersion = pipe.negotiatedRpcVersion))
+      case Phase.Ended(Ending.ObsClosed, _, _) =>
+        reply(AgentMessage.SessionFailed(sessionId = sessionId, reason = SessionFailure.ObsUnreachable))
+      case _ => ()
 
   // OBS went away after Identified but before `SessionReady`: the relay is still waiting for an answer.
   private def reportEarlyEnd(): Unit =
@@ -98,7 +106,18 @@ final private[application] class BridgedSession(
     phase.get() match
       case _: Phase.Ended => false
       case open           =>
+        // Only a session the relay was told is ready has a close code to carry. OBS's code may be one this client
+        // cannot send, so it goes in the message and the data channel is closed with a code the JDK client allows.
+        val tellRelay = ending == Ending.ObsClosed && announcedOf(phase = open)
         phase.set(Phase.Ended(ending = ending, code = code, reason = reason))
+        if tellRelay then
+          reply(
+            AgentMessage.SessionEnded(
+              sessionId = sessionId,
+              code      = AgentCloseCode.sentByPeer(code),
+              reason    = reason,
+            )
+          )
         val forwarded = AgentCloseCode.sendable(code)
         if ending != Ending.ObsClosed then pipeOf(open).foreach(_.close(code = forwarded, reason = reason))
         if ending != Ending.DataChannelClosed then linkOf(open).foreach(_.close(code = forwarded, reason = reason))
@@ -111,7 +130,7 @@ final private[application] class BridgedSession(
     def received(frame: String): Unit = guarded:
       phase.get() match
         case Phase.Opening(pipe, early) => phase.set(Phase.Opening(pipe = pipe, early = early :+ frame))
-        case Phase.Bridging(_, link)    => link.send(frame)
+        case Phase.Bridging(_, link, _) => link.send(frame)
         case _: Phase.Ended             => ()
 
     def closed(code: Int, reason: String): Unit = end(ending = Ending.ObsClosed, code = code, reason = reason): Unit
@@ -139,14 +158,18 @@ private object BridgedSession:
   private enum Phase:
     /** OBS is being opened, then the data channel. `early` holds the frames OBS sent meanwhile. */
     case Opening(pipe: Option[ObsPipe], early: Vector[String])
-    case Bridging(pipe: ObsPipe, link: GatewayLink)
+    case Bridging(pipe: ObsPipe, link: GatewayLink, announced: Boolean)
     case Ended(ending: Ending, code: Int, reason: String)
 
   private def pipeOf(phase: Phase): Option[ObsPipe] = phase match
-    case Phase.Opening(pipe, _)  => pipe
-    case Phase.Bridging(pipe, _) => Some(pipe)
-    case _: Phase.Ended          => None
+    case Phase.Opening(pipe, _)     => pipe
+    case Phase.Bridging(pipe, _, _) => Some(pipe)
+    case _: Phase.Ended             => None
 
   private def linkOf(phase: Phase): Option[GatewayLink] = phase match
-    case Phase.Bridging(_, link)           => Some(link)
+    case Phase.Bridging(_, link, _)        => Some(link)
     case _: Phase.Opening | _: Phase.Ended => None
+
+  private def announcedOf(phase: Phase): Boolean = phase match
+    case Phase.Bridging(_, _, announced) => announced
+    case _                               => false

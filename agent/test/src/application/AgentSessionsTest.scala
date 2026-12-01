@@ -182,6 +182,8 @@ class AgentSessionsTest extends UniTest:
       withAgent(obsUrl = fake.url) { relay =>
         val channel = bridged(relay = relay, sessionId = firstSession)
         fake.closeConnections(code = 4011, reason = "forced")
+        relay.nextMessage() shouldBe
+          AgentMessage.SessionEnded(sessionId = firstSession, code = Some(4011), reason = "forced")
         channel.awaitClose() shouldBe Closed(code = 4011, reason = "forced")
       }
     }
@@ -192,6 +194,9 @@ class AgentSessionsTest extends UniTest:
       withAgent(obsUrl = fake.url) { relay =>
         val channel = bridged(relay = relay, sessionId = firstSession)
         fake.kill()
+        relay.nextMessage() shouldMatch {
+          case AgentMessage.SessionEnded(sessionId, None, _) if sessionId == firstSession =>
+        }
         channel.awaitClose().code shouldBe 1001
       }
     }

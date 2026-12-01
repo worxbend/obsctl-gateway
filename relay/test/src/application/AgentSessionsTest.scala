@@ -5,7 +5,7 @@ import com.worxbend.obsctl.relay.RelayConfigFixture.{load, ExampleYaml}
 import com.worxbend.obsctl.relay.adapter.FixedRelayConfigSource
 import com.worxbend.obsctl.relay.domain.{ClientSession, ControlChannel, DataChannel, IdentifiedClient, UpstreamSession}
 import java.security.SecureRandom
-import java.util.concurrent.{LinkedBlockingQueue, TimeUnit}
+import java.util.concurrent.{CountDownLatch, LinkedBlockingQueue, TimeUnit}
 import wvlet.uni.test.*
 
 class AgentSessionsTest extends UniTest:
@@ -171,7 +171,7 @@ class AgentSessionsTest extends UniTest:
     late.nextHeard() shouldBe "close 1000 the session was cancelled"
   }
 
-  test("a paired session passes frames both ways unchanged and ignores a late failure or timeout") {
+  test("a paired session passes frames both ways unchanged and ignores a late failure") {
     val opened = openOne()
     val data   = pair(opened = opened)
     opened.upstream.send(frame = "to OBS")
@@ -199,11 +199,141 @@ class AgentSessionsTest extends UniTest:
     opened.sessions.claim(sessionId = opened.sessionId) shouldBe false
   }
 
-  test("a data channel that closes tells the client its code, and frames for it are dropped after") {
+  /** `ready` blocks until released, so `SessionEnded` can arrive while the handshake is still opening. */
+  final private class GatedSession extends ClientSession:
+    private val entered                    = CountDownLatch(1)
+    private val release                    = CountDownLatch(1)
+    val heard: LinkedBlockingQueue[String] = LinkedBlockingQueue()
+
+    def ready(negotiatedRpcVersion: Int): Unit =
+      entered.countDown()
+      if !release.await(TimeoutMillis, TimeUnit.MILLISECONDS) then
+        throw AssertionError("the ready gate was not released")
+      heard.put(s"ready $negotiatedRpcVersion")
+
+    def failed(): Unit = heard.put("failed")
+
+    def deliver(frame: String): Unit = heard.put(s"deliver $frame")
+
+    def upstreamClosed(code: Int, reason: String): Unit = heard.put(s"closed $code $reason")
+
+    def awaitReady(): Unit =
+      if !entered.await(TimeoutMillis, TimeUnit.MILLISECONDS) then throw AssertionError("ready did not start")
+
+    def releaseReady(): Unit = release.countDown()
+
+    def nextHeard(): String = next(queue = heard, what = "session event")
+
+  test("SessionEnded before the client is told ready still closes it with OBS's code") {
+    val sessions  = newSessions(yaml = ExampleYaml)
+    val control   = FakeControl()
+    sessions.greeted(channel = control)
+    val session   = GatedSession()
+    val _         = sessions.open(client = client, session = session)
+    val sessionId = control.nextSent() match
+      case RelayMessage.OpenSession(id, _, _) => id
+      case other                              => throw AssertionError(s"expected OpenSession, got $other")
+    val data = FakeData()
+    sessions.claim(sessionId = sessionId) shouldBe true
+    sessions.attach(sessionId       = sessionId, channel              = data)
+    sessions.sessionReady(sessionId = sessionId, negotiatedRpcVersion = 1)
+    session.awaitReady()
+    sessions.sessionEnded(sessionId = sessionId, code = Some(4008), reason = "already identified")
+    session.heard.isEmpty shouldBe true
+    session.releaseReady()
+    session.nextHeard() shouldBe "ready 1"
+    session.nextHeard() shouldBe "closed 4008 already identified"
+    sessions.dataClosed(sessionId = sessionId, code = 1001, reason = "going away")
+    session.heard.isEmpty shouldBe true
+  }
+
+  test("a data close before SessionReady still closes the client with 4008") {
+    val opened = openOne()
+    val data   = FakeData()
+    opened.sessions.claim(sessionId = opened.sessionId) shouldBe true
+    opened.sessions.attach(sessionId       = opened.sessionId, channel = data)
+    opened.sessions.dataClosed(sessionId   = opened.sessionId, code    = 1001, reason       = "going away")
+    opened.sessions.sessionEnded(sessionId = opened.sessionId, code    = Some(4008), reason = "already identified")
+    opened.session.heard.isEmpty shouldBe true
+    opened.sessions.sessionReady(sessionId = opened.sessionId, negotiatedRpcVersion = 1)
+    opened.session.nextHeard() shouldBe "ready 1"
+    opened.session.nextHeard() shouldBe "closed 4008 already identified"
+  }
+
+  test("a data close while the session is only claimed still closes the client with 4008") {
+    val opened = openOne()
+    opened.sessions.claim(sessionId = opened.sessionId) shouldBe true
+    opened.sessions.dataClosed(sessionId   = opened.sessionId, code = 1001, reason       = "going away")
+    opened.sessions.sessionEnded(sessionId = opened.sessionId, code = Some(4008), reason = "already identified")
+    opened.session.heard.isEmpty shouldBe true
+    opened.sessions.sessionReady(sessionId = opened.sessionId, negotiatedRpcVersion = 1)
+    opened.session.nextHeard() shouldBe "ready 1"
+    opened.session.nextHeard() shouldBe "closed 4008 already identified"
+  }
+
+  test("a data close before SessionReady, with no SessionEnded, closes the client with 1012") {
+    val opened = openOne()
+    val data   = FakeData()
+    opened.sessions.claim(sessionId = opened.sessionId) shouldBe true
+    opened.sessions.attach(sessionId     = opened.sessionId, channel = data)
+    opened.sessions.dataClosed(sessionId = opened.sessionId, code    = 4012, reason = "OBS closed")
+    opened.session.heard.isEmpty shouldBe true
+    opened.sessions.sessionReady(sessionId = opened.sessionId, negotiatedRpcVersion = 1)
+    opened.session.nextHeard() shouldBe "ready 1"
+    opened.session.nextHeard() shouldBe "closed 1012 the OBS connection was lost"
+  }
+
+  test("a close the relay starts before SessionReady tells the client 1011") {
+    val opened = openOne()
+    val data   = FakeData()
+    opened.sessions.claim(sessionId = opened.sessionId) shouldBe true
+    opened.sessions.attach(sessionId         = opened.sessionId, channel = data)
+    opened.sessions.closingLocally(sessionId = opened.sessionId)
+    opened.sessions.dataClosed(
+      sessionId = opened.sessionId,
+      code      = 1003,
+      reason    = "the data channel carries text only",
+    )
+    opened.session.nextHeard() shouldBe "closed 1011 the session failed"
+  }
+
+  test("SessionEnded tells the client OBS's close code, and a later data close changes nothing") {
+    val opened = openOne()
+    val _      = pair(opened = opened)
+    opened.sessions.sessionEnded(sessionId = opened.sessionId, code = Some(4008), reason = "already identified")
+    opened.session.nextHeard() shouldBe "closed 4008 already identified"
+    opened.sessions.dataClosed(sessionId = opened.sessionId, code = 1001, reason = "going away")
+    opened.session.heard.isEmpty shouldBe true
+  }
+
+  test("SessionEnded after the data channel closed still tells the client OBS's code") {
+    val opened         = openOne()
+    val _              = pair(opened = opened)
+    opened.sessions.dataClosed(sessionId   = opened.sessionId, code = 1001, reason       = "going away")
+    opened.sessions.sessionEnded(sessionId = opened.sessionId, code = Some(4008), reason = "already identified")
+    opened.session.nextHeard() shouldBe "closed 4008 already identified"
+  }
+
+  test("SessionEnded without a code tells the client 1012") {
+    val opened = openOne()
+    val _      = pair(opened = opened)
+    opened.sessions.sessionEnded(sessionId = opened.sessionId, code = None, reason = "")
+    opened.session.nextHeard() shouldBe "closed 1012 the OBS connection was lost"
+  }
+
+  test("a data channel that closes without SessionEnded tells the client 1012, and frames for it are dropped after") {
     val opened = openOne()
     val data   = pair(opened = opened)
     opened.sessions.dataClosed(sessionId = opened.sessionId, code = 4012, reason = "OBS closed")
-    opened.session.nextHeard() shouldBe "closed 4012 OBS closed"
+    opened.session.nextHeard() shouldBe "closed 1012 the OBS connection was lost"
     opened.upstream.send(frame = "too late")
     data.heard.isEmpty shouldBe true
+  }
+
+  test("a close the relay starts on the data channel tells the client 1011") {
+    val opened = openOne()
+    val _      = pair(opened = opened)
+    opened.sessions.closingLocally(sessionId = opened.sessionId)
+    opened.sessions.dataClosed(sessionId = opened.sessionId, code = 1003, reason = "the data channel carries text only")
+    opened.session.nextHeard() shouldBe "closed 1011 the session failed"
   }

@@ -13,8 +13,10 @@ import com.worxbend.obs.websocket.client.protocol.Event
 import com.worxbend.obs.websocket.client.protocol.requests.GetVersion
 import com.worxbend.obs.websocket.client.transport.sttp.SttpObsClient
 import com.worxbend.obsctl.kernel.Sensitive
+import com.worxbend.obsctl.protocol.obs.{HandshakeCodec, ObsAuthentication}
 import com.worxbend.obsctl.testkit.FakeObsServer
-import java.util.concurrent.{CompletableFuture, CountDownLatch, TimeUnit}
+import java.util.concurrent.{CompletableFuture, CountDownLatch, LinkedBlockingQueue, TimeUnit}
+import wvlet.uni.http.{Http, WebSocketContext, WebSocketHandler}
 import scala.annotation.tailrec
 import wvlet.uni.test.*
 
@@ -165,3 +167,65 @@ class EndToEndTest extends UniTest:
     lines.exists(_.contains("online; OBS reachable: true")) shouldBe true
     lines.filter(line => line.contains(GatewayPassword) || line.contains(ObsPassword)) shouldBe Vector.empty
   }
+
+  /** A client that has passed Identify, so a later frame is OBS's to answer. */
+  private def identified(stack: RunningStack): WireClient =
+    val client = WireClient.connect(url = stack.clientUrl)
+    val hello  = HandshakeCodec.decodeHello(text = client.nextText()).fold(error => fail(error.toString), identity)
+    val proof  = ObsAuthentication.respond(
+      password   = Sensitive(GatewayPassword),
+      parameters = hello.authentication.getOrElse(fail("the relay's Hello asks for no password")),
+    )
+    client.send(text = s"""{"op":1,"d":{"rpcVersion":1,"authentication":"$proof"}}""")
+    HandshakeCodec.decodeIdentified(text = client.nextText()).isRight shouldBe true
+    client
+
+  test("S2: an OBS close code reaches the client unchanged, including 4008 after a second Identify") {
+    withStack { stack =>
+      val client = identified(stack = stack)
+      client.send(text = """{"op":1,"d":{}}""")
+      client.awaitClose() shouldBe WireClose(
+        code   = 4008,
+        reason = "You are already Identified with the obs-websocket server.",
+      )
+    }
+  }
+
+  test("an OBS connection lost without a close frame closes the client with 1012") {
+    withStack { stack =>
+      val client = identified(stack = stack)
+      fakeOf(stack).kill()
+      client.awaitClose().code shouldBe 1012
+    }
+  }
+
+/** One plain-door client that records text frames and the close, for a close code the library does not surface. */
+final private class WireClient private extends WebSocketHandler:
+  private val texts  = LinkedBlockingQueue[String]()
+  private val closed = CompletableFuture[WireClose]()
+  private val opened = CompletableFuture[WebSocketContext]()
+
+  override def onOpen(ctx: WebSocketContext): Unit = opened.complete(ctx): Unit
+
+  override def onTextMessage(ctx: WebSocketContext, message: String): Unit = texts.put(message): Unit
+
+  override def onClose(ctx: WebSocketContext, statusCode: Int, reason: String): Unit =
+    closed.complete(WireClose(code = statusCode, reason = reason)): Unit
+
+  def send(text: String): Unit = opened.get(WireClient.TimeoutMillis, TimeUnit.MILLISECONDS).send(text)
+
+  def nextText(): String =
+    Option(texts.poll(WireClient.TimeoutMillis, TimeUnit.MILLISECONDS))
+      .getOrElse(throw AssertionError("no message within the timeout"))
+
+  def awaitClose(): WireClose = closed.get(WireClient.TimeoutMillis, TimeUnit.MILLISECONDS)
+
+private object WireClient:
+  private val TimeoutMillis = 10000L
+
+  def connect(url: String): WireClient =
+    val client = new WireClient
+    Http.webSocketClient.connect(url, client).await: Unit
+    client
+
+final private case class WireClose(code: Int, reason: String)

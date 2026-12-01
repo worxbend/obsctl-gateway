@@ -47,15 +47,18 @@ object ClientRoute:
 
 /** One client socket; Uni makes one per upgrade. Every callback is passed on to its `HandshakeSession`. */
 final private class ClientSocket(handshakes: ClientHandshakes) extends WebSocketHandler:
-  private val session = AtomicReference[Option[HandshakeSession]](None)
+  private val session    = AtomicReference[Option[HandshakeSession]](None)
+  private val connection = AtomicReference[Option[SocketClientConnection]](None)
 
   override def onOpen(ctx: WebSocketContext): Unit =
     val versions = ctx.request
       .attribute(ClientRoute.Admitted)
       .getOrElse(throw IllegalStateException("a client socket opened without passing the client route's filter"))
+    val socket = SocketClientConnection(socket = ctx)
+    connection.set(Some(socket))
     val started = handshakes.begin(
       versions   = versions,
-      connection = SocketClientConnection(socket = ctx),
+      connection = socket,
       caller     = CallerAddress.of(request = ctx.request),
     )
     session.set(Some(started))
@@ -67,6 +70,7 @@ final private class ClientSocket(handshakes: ClientHandshakes) extends WebSocket
     session.get().foreach(_.receivedBinary())
 
   override def onClose(ctx: WebSocketContext, statusCode: Int, reason: String): Unit =
+    connection.get().foreach(socket => handshakes.forget(connection = socket))
     session.get().foreach(_.disconnected())
 
 final private class SocketClientConnection(socket: WebSocketContext) extends ClientConnection:

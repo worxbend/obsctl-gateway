@@ -50,9 +50,11 @@ final private class DataSocket(sessions: AgentSessions) extends WebSocketHandler
   override def onTextMessage(ctx: WebSocketContext, message: String): Unit =
     sessions.fromAgent(sessionId = DataSocket.sessionOf(ctx = ctx), frame = message)
 
-  // The data channel carries text only (SPEC 4.3); closing it closes the session's client as well.
+  // The data channel carries text only (SPEC 4.3). 1003 is this relay's own close, so the client must not hear it.
   override def onBinaryMessage(ctx: WebSocketContext, message: Array[Byte]): Unit =
-    SocketClose.inBackground(socket = ctx, code = DataSocket.UnsupportedData, reason = DataSocket.TextOnly)
+    val sessionId = DataSocket.sessionOf(ctx = ctx)
+    sessions.closingLocally(sessionId = sessionId)
+    SocketClose.inBackground(socket   = ctx, code = DataSocket.UnsupportedData, reason = DataSocket.TextOnly)
 
   override def onClose(ctx: WebSocketContext, statusCode: Int, reason: String): Unit =
     sessions.dataClosed(sessionId = DataSocket.sessionOf(ctx = ctx), code = statusCode, reason = reason)

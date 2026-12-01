@@ -155,7 +155,6 @@ object ClientHandshake:
   private def close(error: HandshakeError): Step =
     Step(next = Closed, actions = List(HandshakeAction.Close(error = error)))
 
-  // Carrying every close code across, and the agent's own closes, is T2.1.
   private def closeLikeUpstream(code: Int, reason: String): Step =
     val action =
       if UnsendableCloseCodes.contains(code) then

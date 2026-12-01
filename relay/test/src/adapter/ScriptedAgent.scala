@@ -65,8 +65,6 @@ object ScriptedAgent:
     def nextText(): String =
       Option(texts.poll(TimeoutMillis, TimeUnit.MILLISECONDS)).getOrElse(throw AssertionError("no text frame came"))
 
-    def hasText: Boolean = !texts.isEmpty
-
     def awaitClose(): Closed = closed.get(TimeoutMillis, TimeUnit.MILLISECONDS)
 
 /** The agent's end of one data channel: raw OBS frames of one session. */
@@ -75,8 +73,8 @@ final class ScriptedData private[adapter] (socket: WebSocketContext, recorder: S
 
   def nextText(): String = recorder.nextText()
 
-  def hasText: Boolean = recorder.hasText
-
   def awaitClose(): Closed = recorder.awaitClose()
+
+  def sendBinary(bytes: Array[Byte]): Unit = socket.send(bytes)
 
   def close(code: Int, reason: String): Unit = socket.close(code, reason)

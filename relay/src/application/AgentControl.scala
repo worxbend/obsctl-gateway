@@ -1,7 +1,14 @@
 package com.worxbend.obsctl.relay.application
 
 import com.worxbend.obsctl.protocol.tunnel.{AgentMessage, Limits, ObsStatus, RelayMessage, TunnelProtocol}
-import com.worxbend.obsctl.relay.domain.{AgentPresence, AgentStatus, ControlChannel, ControlEvents, RelayConfigSource}
+import com.worxbend.obsctl.relay.domain.{
+  AgentPresence,
+  AgentStatus,
+  ControlChannel,
+  ControlEvents,
+  OpenClients,
+  RelayConfigSource,
+}
 import java.util.concurrent.atomic.AtomicReference
 import wvlet.uni.log.LogSupport
 
@@ -10,7 +17,9 @@ import wvlet.uni.log.LogSupport
   * that has been replaced are ignored, because its close may arrive after its successor opened. The sessions hear which
   * channel to use and the agent's answers to `OpenSession` through `events`.
   */
-final class AgentControl(configuration: RelayConfigSource, events: ControlEvents) extends AgentPresence with LogSupport:
+final class AgentControl(configuration: RelayConfigSource, events: ControlEvents, clients: OpenClients)
+    extends AgentPresence
+    with LogSupport:
   import AgentControl.*
 
   private val held = AtomicReference[Option[HeldChannel]](None)
@@ -35,9 +44,7 @@ final class AgentControl(configuration: RelayConfigSource, events: ControlEvents
     refuse(channel = channel, detail = "a binary frame; control messages are text")
 
   def closed(channel: ControlChannel): Unit =
-    if forget(channel = channel) then
-      events.lost(channel = channel)
-      info("the agent's control channel closed; the agent is offline")
+    if drop(channel = channel) then info("the agent's control channel closed; the agent is offline")
 
   private def handle(channel: ControlChannel, message: AgentMessage): Unit =
     (standingOf(channel = channel), message) match
@@ -50,8 +57,10 @@ final class AgentControl(configuration: RelayConfigSource, events: ControlEvents
         events.sessionReady(sessionId = sessionId, negotiatedRpcVersion = negotiatedRpcVersion)
       case (Standing.Greeted, AgentMessage.SessionFailed(sessionId, reason)) =>
         events.sessionFailed(sessionId = sessionId, reason = reason)
-      // Handled by later tasks: SessionEnded (T2.1), heartbeats (T2.2) and TrustAck (T3.4).
-      case (Standing.Greeted, _: AgentMessage.SessionEnded | AgentMessage.Heartbeat | AgentMessage.TrustAck(_)) => ()
+      case (Standing.Greeted, AgentMessage.SessionEnded(sessionId, code, reason)) =>
+        events.sessionEnded(sessionId = sessionId, code = code, reason = reason)
+      // Handled by later tasks: heartbeats (T2.2) and TrustAck (T3.4).
+      case (Standing.Greeted, AgentMessage.Heartbeat | AgentMessage.TrustAck(_)) => ()
 
   private def greet(channel: ControlChannel, hello: AgentMessage.AgentHello): Unit =
     if hello.protocolVersion != TunnelProtocol.Version then
@@ -76,8 +85,16 @@ final class AgentControl(configuration: RelayConfigSource, events: ControlEvents
   // The close frame carries a fixed reason: a decoder's detail can exceed the 123 bytes a close reason may hold.
   private def refuse(channel: ControlChannel, detail: String): Unit =
     warn(s"closing the agent's control channel: $detail")
-    if forget(channel = channel) then events.lost(channel = channel)
+    drop(channel = channel): Unit
     channel.close(code = ProtocolErrorCode, reason = ProtocolErrorReason)
+
+  /** True when `channel` was the one held. A replacement calls `lost` itself and must not close client sessions. */
+  private def drop(channel: ControlChannel): Boolean =
+    val forgotten = forget(channel = channel)
+    if forgotten then
+      events.lost(channel   = channel)
+      clients.closeAll(code = ServiceRestart, reason = ControlLostReason)
+    forgotten
 
   private def standingOf(channel: ControlChannel): Standing =
     held.get() match
@@ -103,6 +120,8 @@ object AgentControl:
   val ReplacedReason: String      = "replaced by a newer control channel"
   val ProtocolErrorCode: Int      = 1002
   val ProtocolErrorReason: String = "protocol error"
+  val ServiceRestart: Int         = 1012
+  val ControlLostReason: String   = "the agent's control channel closed"
 
   final private case class HeldChannel(channel: ControlChannel, obs: Option[ObsStatus])
 

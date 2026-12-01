@@ -15,3 +15,6 @@ trait ControlEvents:
   def sessionReady(sessionId: SessionId, negotiatedRpcVersion: Int): Unit
 
   def sessionFailed(sessionId: SessionId, reason: SessionFailure): Unit
+
+  /** OBS ended a paired session. `code` is absent when OBS sent no close frame (SPEC 4.3 rule 9). */
+  def sessionEnded(sessionId: SessionId, code: Option[Int], reason: String): Unit

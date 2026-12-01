@@ -207,11 +207,103 @@ class SessionPairingTest extends UniTest:
     }
   }
 
-  test("a data channel that closes closes its client with the same code") {
+  /** A paired client, its data channel and the session id `SessionEnded` names. */
+  private def paired(stack: Stack): (RawClient, ScriptedData, SessionId) =
+    val client = identifiedClient(stack = stack)
+    val open   = stack.agent.nextOpenSession()
+    val data   = stack.agent.openData(sessionId = open.sessionId)
+    stack.agent.send(message = AgentMessage.SessionReady(sessionId = open.sessionId, negotiatedRpcVersion = 1))
+    client.nextText() shouldBe identified
+    (client, data, open.sessionId)
+
+  test("SessionEnded before the client is told ready closes the client with 4008") {
     withStack { stack =>
-      withPaired(stack = stack) { (client, data) =>
+      Using.resource(identifiedClient(stack = stack)) { client =>
+        val open = stack.agent.nextOpenSession()
+        val data = stack.agent.openData(sessionId = open.sessionId)
+        stack.agent.send(message =
+          AgentMessage.SessionEnded(sessionId = open.sessionId, code = Some(4008), reason = "already identified")
+        )
+        stack.agent.send(message = AgentMessage.SessionReady(sessionId = open.sessionId, negotiatedRpcVersion = 1))
+        client.nextText() shouldBe identified
+        data.close(code = 1001, reason = "going away")
+        client.awaitClose() shouldBe Closed(code = 4008, reason = "already identified")
+      }
+    }
+  }
+
+  test("SessionEnded closes the client with OBS's close code, including 4008") {
+    withStack { stack =>
+      val (client, data, sessionId) = paired(stack = stack)
+      Using.resource(client) { _ =>
+        stack.agent.send(message =
+          AgentMessage.SessionEnded(sessionId = sessionId, code = Some(4008), reason = "already identified")
+        )
+        data.close(code = 1001, reason = "going away")
+        client.awaitClose() shouldBe Closed(code = 4008, reason = "already identified")
+      }
+    }
+  }
+
+  test("SessionEnded still chooses the client's close code when the data channel has already closed") {
+    withStack { stack =>
+      val (client, data, sessionId) = paired(stack = stack)
+      Using.resource(client) { _ =>
+        data.close(code          = 1001, reason = "going away")
+        stack.agent.send(message =
+          AgentMessage.SessionEnded(sessionId = sessionId, code = Some(4008), reason = "already identified")
+        )
+        client.awaitClose() shouldBe Closed(code = 4008, reason = "already identified")
+      }
+    }
+  }
+
+  test("SessionEnded without a close code closes the client with 1012") {
+    withStack { stack =>
+      val (client, _, sessionId) = paired(stack = stack)
+      Using.resource(client) { _ =>
+        stack.agent.send(message = AgentMessage.SessionEnded(sessionId = sessionId, code = None, reason = ""))
+        client.awaitClose() shouldBe Closed(code = 1012, reason = "the OBS connection was lost")
+      }
+    }
+  }
+
+  test("a data channel that closes without SessionEnded closes its client with 1012") {
+    withStack { stack =>
+      val (client, data, _) = paired(stack = stack)
+      Using.resource(client) { _ =>
         data.close(code = 4012, reason = "OBS closed")
-        client.awaitClose() shouldBe Closed(code = 4012, reason = "OBS closed")
+        client.awaitClose() shouldBe Closed(code = 1012, reason = "the OBS connection was lost")
+      }
+    }
+  }
+
+  test("a binary frame on the data channel closes the client with 1011, not 1003") {
+    withStack { stack =>
+      val (client, data, _) = paired(stack = stack)
+      Using.resource(client) { _ =>
+        data.sendBinary(bytes = Array[Byte](1, 2, 3))
+        client.awaitClose() shouldBe Closed(code = 1011, reason = "the session failed")
+      }
+    }
+  }
+
+  test("losing the control channel closes every session with 1012") {
+    withStack { stack =>
+      val waiting = RawUpgrade.open(port = stack.plainPort, path = TunnelProtocol.Routes.Client, headers = Seq.empty)
+      waiting.nextText(): Unit
+      val (client, data, _) = paired(stack = stack)
+      Using.resource(client) { _ =>
+        Using.resource(waiting) { _ =>
+          stack.agent.close()
+          val lost = Closed(code = 1012, reason = "the agent's control channel closed")
+          client.awaitClose() shouldBe lost
+          waiting.awaitClose() shouldBe lost
+          // A raw socket does not answer the close frame, so the relay's read loop ends only once it is closed.
+          client.close()
+          waiting.close()
+          data.awaitClose().code shouldBe 1000
+        }
       }
     }
   }

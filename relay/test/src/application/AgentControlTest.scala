@@ -11,7 +11,7 @@ import com.worxbend.obsctl.protocol.tunnel.{
 }
 import com.worxbend.obsctl.relay.RelayConfigFixture.{fingerprint, load, ExampleYaml, GatewayText}
 import com.worxbend.obsctl.relay.adapter.FixedRelayConfigSource
-import com.worxbend.obsctl.relay.domain.{AgentStatus, ControlChannel, ControlEvents}
+import com.worxbend.obsctl.relay.domain.{AgentStatus, ControlChannel, ControlEvents, OpenClients}
 import java.security.SecureRandom
 import scala.collection.mutable.ArrayBuffer
 import wvlet.uni.test.*
@@ -40,6 +40,17 @@ class AgentControlTest extends UniTest:
 
     def sessionFailed(sessionId: SessionId, reason: SessionFailure): Unit = heard += s"failed ${sessionId.text} $reason"
 
+    def sessionEnded(sessionId: SessionId, code: Option[Int], reason: String): Unit =
+      val rendered = code.fold("none")(_.toString)
+      val text     =
+        if reason.isEmpty then s"ended ${sessionId.text} $rendered" else s"ended ${sessionId.text} $rendered $reason"
+      heard += text
+
+  final private class RecordingClients extends OpenClients:
+    val closes: ArrayBuffer[Closed] = ArrayBuffer.empty
+
+    def closeAll(code: Int, reason: String): Unit = closes += Closed(code = code, reason = reason)
+
   private def named(event: String, channel: ControlChannel): String = s"$event ${System.identityHashCode(channel)}"
 
   private val sessionId = SessionId.generate(random = SecureRandom())
@@ -55,8 +66,15 @@ class AgentControlTest extends UniTest:
 
   private val protocolError = Closed(code = 1002, reason = "protocol error")
 
+  private def newControl(events: ControlEvents, clients: OpenClients): AgentControl =
+    AgentControl(
+      configuration = FixedRelayConfigSource(load(yaml = ExampleYaml)),
+      events        = events,
+      clients       = clients,
+    )
+
   private def newControl(events: ControlEvents): AgentControl =
-    AgentControl(configuration = FixedRelayConfigSource(load(yaml = ExampleYaml)), events = events)
+    newControl(events = events, clients = RecordingClients())
 
   private def newControl(): AgentControl = newControl(events = FakeEvents())
 
@@ -197,6 +215,53 @@ class AgentControlTest extends UniTest:
       text    = AgentMessage.SessionFailed(sessionId = sessionId, reason = SessionFailure.ObsAuthFailed).toJson,
     )
     events.heard.toSeq.drop(1) shouldBe Seq(s"ready ${sessionId.text} 1", s"failed ${sessionId.text} ObsAuthFailed")
+  }
+
+  test("SessionEnded on the greeted channel reaches the sessions") {
+    val events    = FakeEvents()
+    val control   = newControl(events = events)
+    val channel   = FakeChannel()
+    control.opened(channel   = channel)
+    control.received(channel = channel, text = hello(obs = obsUp))
+    control.received(
+      channel = channel,
+      text = AgentMessage.SessionEnded(sessionId = sessionId, code = Some(4008), reason = "already identified").toJson,
+    )
+    control.received(
+      channel = channel,
+      text    = AgentMessage.SessionEnded(sessionId = sessionId, code = None, reason = "").toJson,
+    )
+    events.heard.toSeq.drop(1) shouldBe Seq(
+      s"ended ${sessionId.text} 4008 already identified",
+      s"ended ${sessionId.text} none",
+    )
+  }
+
+  test("a control channel that closes, and was not replaced, closes every client session with 1012") {
+    val clients   = RecordingClients()
+    val control   = newControl(events = FakeEvents(), clients = clients)
+    val channel   = FakeChannel()
+    control.opened(channel   = channel)
+    control.received(channel = channel, text = hello(obs = obsUp))
+    clients.closes shouldBe empty
+    control.closed(channel = channel)
+    clients.closes.toSeq shouldBe
+      Seq(Closed(code = AgentControl.ServiceRestart, reason = AgentControl.ControlLostReason))
+  }
+
+  test("replacing the control channel does not close client sessions") {
+    val clients   = RecordingClients()
+    val control   = newControl(events = FakeEvents(), clients = clients)
+    val first     = FakeChannel()
+    val second    = FakeChannel()
+    control.opened(channel   = first)
+    control.received(channel = first, text = hello(obs = obsUp))
+    control.opened(channel   = second)
+    control.closed(channel   = first)
+    clients.closes shouldBe empty
+    control.receivedBinary(channel = second)
+    clients.closes.toSeq shouldBe
+      Seq(Closed(code = AgentControl.ServiceRestart, reason = AgentControl.ControlLostReason))
   }
 
   test("messages handled by later tasks are accepted without effect") {
