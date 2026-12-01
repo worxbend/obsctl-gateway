@@ -297,8 +297,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `kernel/`, `relay/`, `agent/`, `e2e/`.
   - Accept: one implementation of each in the kernel, used by both executables; every existing test of `relay` and `agent` passes unchanged.
   - Verify: `./mill kernel.test + relay.test + agent.test`.
-- [!] **T2.1 Close propagation** (M)
-  - Blocked: two reviews without a clean verdict. A data-channel close while the link is still Claimed or Attached calls `upstreamClosed` during Opening, so the client gets 1011 and a later `SessionEnded` is dropped (`AgentSessions.scala` non-paired `dataClosed` case, commit `ca4ccc4` on `t2.1-close-propagation`). The owner allowed a third fix round on 2026-12-01. Not merged until a review is clean.
+- [x] **T2.1 Close propagation** (M)
   - Do: SPEC 4.2 rule 8, except the two certificate removals and the plain-door switch, with `SessionEnded` carrying OBS's close code (SPEC 4.3 rule 9); a close the relay itself starts on a data channel, such as the 1003 for a binary frame, reaches the client as 1011, not as that code. From the T1.11 review: remove the unused test helpers and fix the test name that claims a timeout check.
   - Read: SPEC 4.2 rule 8, 4.3 (rule 9), S2, S4.
   - Depends: T1.12, T2.8.
@@ -359,8 +358,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `deploy/certs/`, `testkit/resources/certs/`, `.gitignore`.
   - Accept: the script produces all three files for each role, and the relay certificate lists the IP address. The test certificates load with the JDK. A `.key` or `.p12` file elsewhere in the tree is ignored by git.
   - Verify: the script run, shown in the task report.
-- [!] **T3.2 Kernel: certificate reading and client TLS** (M) — may run alongside phase 2
-  - Blocked: two reviews without a clean verdict. Socket handshakes refuse a removed pin, including the late-ticket order. `SSLContext.createSSLEngine(host, port)` still resumes after the pin is removed and carries application data (`ClientTls.scala` `engineCreateSSLEngine`, commit `c233324` on `t3.2-client-tls`). JDK `HttpClient` uses that factory. The owner allowed a third fix round on 2026-12-01. Not merged until a review is clean.
+- [x] **T3.2 Kernel: certificate reading and client TLS** (M) — may run alongside phase 2
   - Do: compute a fingerprint from a PEM certificate and read its expiry date; load a PKCS#12 identity; a trust manager, extending `X509ExtendedTrustManager`, that reads the current pin set from a supplier at every handshake; an `SSLContext` built from identity and trust manager.
   - Read: SPEC 4.4, 4.5 (Agent pin set), 5 (Private keys), F14, F17, R6, the T0.3 note.
   - Depends: T1.1, T3.1.
