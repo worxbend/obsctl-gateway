@@ -56,14 +56,15 @@ final class AgentSessions(configuration: RelayConfigSource, random: SecureRandom
             Entry(session = session, link = Link.Unclaimed, startedHere = false, obsClose = None),
           )
         )
-        channel.send(message =
+        // Before the send: a send that never returns must not leave the client waiting on SessionReady (T1.11).
+        expireLater(sessionId = sessionId)
+        channel.send(message  =
           RelayMessage.OpenSession(
             sessionId          = sessionId,
             rpcVersion         = client.rpcVersion,
             eventSubscriptions = client.eventSubscriptions,
           )
         )
-        expireLater(sessionId = sessionId)
     TunnelUpstream(sessionId = sessionId)
 
   def greeted(channel: ControlChannel): Unit = control.set(Some(channel))

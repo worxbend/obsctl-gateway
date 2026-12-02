@@ -28,9 +28,10 @@ final class ClientHandshakes(configuration: RelayConfigSource, opener: SessionOp
         password  = configuration.current.password,
         challenge = Challenge.random(random = random),
       ),
-      connection = connection,
-      opener     = opener,
-      caller     = caller,
+      connection      = connection,
+      opener          = opener,
+      caller          = caller,
+      identifyTimeout = configuration.current.limits.identifyTimeout,
     )
 
   /** The socket closed on its own; `closeAll` no longer needs it. */

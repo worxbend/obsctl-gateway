@@ -22,6 +22,7 @@ import com.worxbend.obsctl.relay.domain.{
   UpstreamSession,
 }
 import java.security.SecureRandom
+import java.time.Duration
 import scala.collection.mutable.ArrayBuffer
 import wvlet.uni.test.*
 
@@ -60,10 +61,11 @@ class HandshakeSessionTest extends UniTest:
 
   private def begin(connection: ClientConnection, opener: SessionOpener): HandshakeSession =
     HandshakeSession.begin(
-      start      = ClientHandshake.start(versions = versions, password = password, challenge = challenge),
-      connection = connection,
-      opener     = opener,
-      caller     = "192.0.2.7",
+      start           = ClientHandshake.start(versions = versions, password = password, challenge = challenge),
+      connection      = connection,
+      opener          = opener,
+      caller          = "192.0.2.7",
+      identifyTimeout = Duration.ofMinutes(5),
     )
 
   test("Hello goes out when the session begins") {

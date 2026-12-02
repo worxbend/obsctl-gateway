@@ -264,12 +264,30 @@ class AgentControlTest extends UniTest:
       Seq(Closed(code = AgentControl.ServiceRestart, reason = AgentControl.ControlLostReason))
   }
 
-  test("messages handled by later tasks are accepted without effect") {
+  test("TrustAck is accepted without effect until its task") {
+    val control   = newControl()
+    val channel   = FakeChannel()
+    control.opened(channel   = channel)
+    control.received(channel = channel, text = hello(obs = obsUp))
+    control.received(channel = channel, text = AgentMessage.TrustAck(gatewayCertificates = Set.empty).toJson)
+    channel.sent.length shouldBe 1
+    channel.closes shouldBe empty
+    control.status shouldBe AgentStatus.Online(obs = obsUp)
+  }
+
+  test("Heartbeat is answered with HeartbeatAck and leaves the agent online") {
     val control   = newControl()
     val channel   = FakeChannel()
     control.opened(channel   = channel)
     control.received(channel = channel, text = hello(obs = obsUp))
     control.received(channel = channel, text = AgentMessage.Heartbeat.toJson)
+    channel.sent.toSeq shouldBe Seq(
+      RelayMessage.Welcome(
+        limits              = Limits(pingIntervalMs = 5000, sessionOpenTimeoutMs = 2000, maxMessageBytes = 4194304),
+        gatewayCertificates = Set(fingerprint(GatewayText)),
+      ),
+      RelayMessage.HeartbeatAck,
+    )
     channel.closes shouldBe empty
     control.status shouldBe AgentStatus.Online(obs = obsUp)
   }

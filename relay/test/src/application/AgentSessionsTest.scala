@@ -162,6 +162,41 @@ class AgentSessionsTest extends UniTest:
     opened.sessions.claim(sessionId = opened.sessionId) shouldBe false
   }
 
+  /** `OpenSession` blocks in `send`, so the budget can be observed only if it was armed before that send. */
+  final private class BlockingControl extends ControlChannel:
+    private val gate                            = CountDownLatch(1)
+    private val cancelled                       = CountDownLatch(1)
+    val sent: LinkedBlockingQueue[RelayMessage] = LinkedBlockingQueue()
+
+    def send(message: RelayMessage): Unit =
+      sent.put(message)
+      message match
+        case _: RelayMessage.OpenSession =>
+          val _ = gate.await(TimeoutMillis, TimeUnit.MILLISECONDS)
+        case _: RelayMessage.CancelSession => cancelled.countDown()
+        case _                             => ()
+
+    def close(code: Int, reason: String): Unit = ()
+
+    def release(): Unit = gate.countDown()
+
+    def awaitCancel(): Boolean = cancelled.await(TimeoutMillis, TimeUnit.MILLISECONDS)
+
+  test("the session-open budget runs even when sending OpenSession does not return") {
+    val sessions =
+      newSessions(yaml = ExampleYaml.replace("session_open_timeout_ms: 2000", "session_open_timeout_ms: 40"))
+    val control = BlockingControl()
+    sessions.greeted(channel = control)
+    val session = FakeSession()
+    val opening = Thread.ofVirtual().start(() => sessions.open(client = client, session = session): Unit)
+    try
+      Option(session.heard.poll(300, TimeUnit.MILLISECONDS)) shouldBe Some("failed")
+      control.awaitCancel() shouldBe true
+    finally
+      control.release()
+      val _ = opening.join(TimeoutMillis)
+  }
+
   test("a channel that opens after its session ended is closed") {
     val opened = openOne()
     opened.sessions.claim(sessionId = opened.sessionId) shouldBe true

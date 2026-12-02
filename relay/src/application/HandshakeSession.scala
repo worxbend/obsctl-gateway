@@ -10,6 +10,7 @@ import com.worxbend.obsctl.relay.domain.{
   SessionOpener,
   UpstreamSession,
 }
+import java.time.Duration
 import java.util.concurrent.atomic.AtomicReference
 import scala.annotation.tailrec
 import wvlet.uni.log.LogSupport
@@ -19,20 +20,23 @@ import wvlet.uni.log.LogSupport
   * that caused it. No lock is held while a frame is sent, because a send may block for the write timeout (F19).
   */
 final class HandshakeSession private (
-  initial:    ClientHandshake,
-  connection: ClientConnection,
-  opener:     SessionOpener,
-  caller:     String,
+  initial:         ClientHandshake,
+  connection:      ClientConnection,
+  opener:          SessionOpener,
+  caller:          String,
+  identifyTimeout: Duration,
 ) extends ClientSession
     with LogSupport:
-  private val state    = AtomicReference[ClientHandshake](initial)
-  private val upstream = AtomicReference[Option[UpstreamSession]](None)
+  private val state            = AtomicReference[ClientHandshake](initial)
+  private val upstream         = AtomicReference[Option[UpstreamSession]](None)
+  private val identifyDeadline = System.nanoTime() + identifyTimeout.toNanos
+  private val identifyWatch    = AtomicReference(IdentifyWatch.Pending)
 
-  def received(frame: String): Unit = advance(event = HandshakeEvent.Received(frame = frame))
+  def received(frame: String): Unit = onSocket(event = HandshakeEvent.Received(frame = frame))
 
-  def receivedBinary(): Unit = advance(event = HandshakeEvent.ReceivedBinary)
+  def receivedBinary(): Unit = onSocket(event = HandshakeEvent.ReceivedBinary)
 
-  def disconnected(): Unit = advance(event = HandshakeEvent.Disconnected)
+  def disconnected(): Unit = onSocket(event = HandshakeEvent.Disconnected)
 
   def ready(negotiatedRpcVersion: Int): Unit =
     advance(event = HandshakeEvent.UpstreamReady(negotiatedRpcVersion = negotiatedRpcVersion))
@@ -43,6 +47,35 @@ final class HandshakeSession private (
 
   def upstreamClosed(code: Int, reason: String): Unit =
     advance(event = HandshakeEvent.UpstreamClosed(code = code, reason = reason))
+
+  /** The first socket event and the identify timer share one decision, so a frame after the deadline cannot be applied. */
+  private def onSocket(event: HandshakeEvent): Unit =
+    if settleIdentify() == IdentifyWatch.Live then advance(event = event)
+
+  @tailrec
+  private def settleIdentify(): IdentifyWatch = identifyWatch.get() match
+    case done @ (IdentifyWatch.Live | IdentifyWatch.Dead) => done
+    case IdentifyWatch.Deciding                           =>
+      Thread.onSpinWait()
+      settleIdentify()
+    case IdentifyWatch.Pending =>
+      if identifyWatch.compareAndSet(IdentifyWatch.Pending, IdentifyWatch.Deciding) then finishIdentifyWait()
+      else settleIdentify()
+
+  private def finishIdentifyWait(): IdentifyWatch =
+    val outcome = if System.nanoTime() >= identifyDeadline then IdentifyWatch.Dead else IdentifyWatch.Live
+    identifyWatch.set(outcome)
+    if outcome == IdentifyWatch.Dead then advance(event = HandshakeEvent.IdentifyTimeout)
+    outcome
+
+  private def armIdentifyTimeout(): Unit =
+    val _ = Thread.ofVirtual().start { () =>
+      val remaining = identifyDeadline - System.nanoTime()
+      if remaining > 0 then Thread.sleep(Duration.ofNanos(remaining))
+      if identifyWatch.compareAndSet(IdentifyWatch.Pending, IdentifyWatch.Deciding) then
+        identifyWatch.set(IdentifyWatch.Dead)
+        advance(event = HandshakeEvent.IdentifyTimeout)
+    }
 
   private def advance(event: HandshakeEvent): Unit = perform(actions = step(event = event))
 
@@ -93,14 +126,27 @@ final class HandshakeSession private (
     info(s"the upstream of $caller closed with $code; closing the client")
     connection.close(code = code, reason = reason)
 
+  private enum IdentifyWatch:
+    case Pending, Deciding, Live, Dead
+
 object HandshakeSession:
-  /** Applies the first step, which sends Hello. `caller` names the client in logs: its address, never a secret. */
+  /** Applies the first step, which sends Hello. `caller` names the client in logs: its address, never a secret. The
+    * identify timer starts with the socket, before Hello is sent, so a send that blocks still expires (SPEC 4.2 rule 4).
+    */
   def begin(
-    start:      ClientHandshake.Step,
-    connection: ClientConnection,
-    opener:     SessionOpener,
-    caller:     String,
+    start:           ClientHandshake.Step,
+    connection:      ClientConnection,
+    opener:          SessionOpener,
+    caller:          String,
+    identifyTimeout: Duration,
   ): HandshakeSession =
-    val session = new HandshakeSession(initial = start.next, connection = connection, opener = opener, caller = caller)
+    val session = new HandshakeSession(
+      initial         = start.next,
+      connection      = connection,
+      opener          = opener,
+      caller          = caller,
+      identifyTimeout = identifyTimeout,
+    )
+    session.armIdentifyTimeout()
     session.perform(actions = start.actions)
     session

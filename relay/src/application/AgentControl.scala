@@ -9,7 +9,8 @@ import com.worxbend.obsctl.relay.domain.{
   OpenClients,
   RelayConfigSource,
 }
-import java.util.concurrent.atomic.AtomicReference
+import java.time.Duration
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong, AtomicReference}
 import wvlet.uni.log.LogSupport
 
 /** Holds the agent's one control channel (SPEC 4.3): a new channel replaces the open one, which is closed. The agent
@@ -28,7 +29,8 @@ final class AgentControl(configuration: RelayConfigSource, events: ControlEvents
     held.get().flatMap(_.obs).fold(AgentStatus.Offline)(obs => AgentStatus.Online(obs = obs))
 
   def opened(channel: ControlChannel): Unit =
-    held.getAndSet(Some(HeldChannel(channel = channel, obs = None))).foreach { previous =>
+    held.getAndSet(Some(HeldChannel(channel = channel, obs = None, pulse = None))).foreach { previous =>
+      previous.pulse.foreach(_.stop())
       info("a new control channel replaces the open one")
       events.lost(channel         = previous.channel)
       previous.channel.close(code = ReplacedCode, reason = ReplacedReason)
@@ -46,6 +48,12 @@ final class AgentControl(configuration: RelayConfigSource, events: ControlEvents
   def closed(channel: ControlChannel): Unit =
     if drop(channel = channel) then info("the agent's control channel closed; the agent is offline")
 
+  /** A ping-armed read ignores a TCP half-close until its socket timeout, so the agent needs a close frame first. */
+  def release(): Unit =
+    held.get().foreach { current =>
+      if drop(channel = current.channel) then current.channel.close(code = SilenceCode, reason = StoppingReason)
+    }
+
   private def handle(channel: ControlChannel, message: AgentMessage): Unit =
     (standingOf(channel = channel), message) match
       case (Standing.NotHeld, _)               => ()
@@ -59,8 +67,8 @@ final class AgentControl(configuration: RelayConfigSource, events: ControlEvents
         events.sessionFailed(sessionId = sessionId, reason = reason)
       case (Standing.Greeted, AgentMessage.SessionEnded(sessionId, code, reason)) =>
         events.sessionEnded(sessionId = sessionId, code = code, reason = reason)
-      // Handled by later tasks: heartbeats (T2.2) and TrustAck (T3.4).
-      case (Standing.Greeted, AgentMessage.Heartbeat | AgentMessage.TrustAck(_)) => ()
+      case (Standing.Greeted, AgentMessage.Heartbeat)   => acknowledge(channel = channel)
+      case (Standing.Greeted, AgentMessage.TrustAck(_)) => ()
 
   private def greet(channel: ControlChannel, hello: AgentMessage.AgentHello): Unit =
     if hello.protocolVersion != TunnelProtocol.Version then
@@ -69,7 +77,10 @@ final class AgentControl(configuration: RelayConfigSource, events: ControlEvents
       info(s"agent ${hello.agentVersion} online; OBS reachable: ${hello.obs.reachable}")
       // The sessions hear of the channel first, so an agent that has its Welcome can be sent `OpenSession`.
       events.greeted(channel = channel)
-      channel.send(message   = welcome)
+      val greeting = welcome
+      channel.send(message   = greeting)
+      // After Welcome is on the wire: the agent cannot answer a clock that started before it knew the interval.
+      armHeartbeat(channel = channel, intervalMs = greeting.limits.pingIntervalMs)
 
   private def welcome: RelayMessage.Welcome =
     val config = configuration.current
@@ -88,13 +99,37 @@ final class AgentControl(configuration: RelayConfigSource, events: ControlEvents
     drop(channel = channel): Unit
     channel.close(code = ProtocolErrorCode, reason = ProtocolErrorReason)
 
+  private def acknowledge(channel: ControlChannel): Unit = held.get() match
+    case Some(current) if current.channel == channel =>
+      current.pulse.foreach(_.heard())
+      channel.send(message = RelayMessage.HeartbeatAck)
+    case _ => ()
+
+  private def armHeartbeat(channel: ControlChannel, intervalMs: Int): Unit =
+    val pulse = Pulse(intervalNanos = intervalMs.toLong * 1_000_000L)
+    val armed = held.updateAndGet {
+      case Some(current) if current.channel == channel => Some(current.copy(pulse = Some(pulse)))
+      case other                                       => other
+    }
+    if armed.exists(current => current.channel == channel && current.pulse.contains(pulse)) then
+      val _ = Thread.ofVirtual().start(() => pulse.watch(onSilence = () => lostHeartbeat(channel = channel)))
+    else pulse.stop()
+
+  /** Uni's client does not deliver `onClose` when the peer keeps TCP open and stops answering (T0.5 difference 3). */
+  private def lostHeartbeat(channel: ControlChannel): Unit =
+    if drop(channel = channel) then
+      warn("no heartbeat from the agent; closing its control channel")
+      channel.close(code = SilenceCode, reason = SilenceReason)
+
   /** True when `channel` was the one held. A replacement calls `lost` itself and must not close client sessions. */
   private def drop(channel: ControlChannel): Boolean =
-    val forgotten = forget(channel = channel)
-    if forgotten then
-      events.lost(channel   = channel)
+    val removed = held.getAndUpdate(_.filterNot(_.channel == channel)).filter(_.channel == channel)
+    removed.foreach { gone =>
+      gone.pulse.foreach(_.stop())
+      events.lost(channel   = gone.channel)
       clients.closeAll(code = ServiceRestart, reason = ControlLostReason)
-    forgotten
+    }
+    removed.isDefined
 
   private def standingOf(channel: ControlChannel): Standing =
     held.get() match
@@ -111,10 +146,6 @@ final class AgentControl(configuration: RelayConfigSource, events: ControlEvents
       }
       .exists(_.channel == channel)
 
-  /** Returns whether `channel` was the one held. */
-  private def forget(channel: ControlChannel): Boolean =
-    held.getAndUpdate(_.filterNot(_.channel == channel)).exists(_.channel == channel)
-
 object AgentControl:
   val ReplacedCode: Int           = 1000
   val ReplacedReason: String      = "replaced by a newer control channel"
@@ -122,8 +153,39 @@ object AgentControl:
   val ProtocolErrorReason: String = "protocol error"
   val ServiceRestart: Int         = 1012
   val ControlLostReason: String   = "the agent's control channel closed"
+  val SilenceCode: Int            = 1001
+  val SilenceReason: String       = "no heartbeat"
+  val StoppingReason: String      = "relay stopping"
 
-  final private case class HeldChannel(channel: ControlChannel, obs: Option[ObsStatus])
+  /** Three intervals with no `Heartbeat` and the agent is lost (SPEC 4.3 rule 7). */
+  val MissedHeartbeats: Int = 3
+
+  final private case class HeldChannel(channel: ControlChannel, obs: Option[ObsStatus], pulse: Option[Pulse])
+
+  /** Wakes at the silence deadline and looks again, so a `Heartbeat` during the sleep is not missed. */
+  final private class Pulse(intervalNanos: Long):
+    private val heardAt = AtomicLong(System.nanoTime())
+    private val running = AtomicBoolean(true)
+
+    def heard(): Unit = heardAt.set(System.nanoTime())
+
+    def stop(): Unit = running.set(false)
+
+    def watch(onSilence: () => Unit): Unit =
+      while running.get() do
+        val remaining = remainingMillis
+        if remaining == 0 then
+          if quiet() then
+            running.set(false)
+            onSilence()
+        else Thread.sleep(Duration.ofMillis(remaining))
+
+    private def remainingMillis: Long =
+      val left = MissedHeartbeats.toLong * intervalNanos - (System.nanoTime() - heardAt.get())
+      if left <= 0 then 0L else (left + 999_999L) / 1_000_000L
+
+    private def quiet(): Boolean =
+      System.nanoTime() - heardAt.get() >= MissedHeartbeats.toLong * intervalNanos
 
   private enum Standing:
     case NotHeld

@@ -1,6 +1,7 @@
 package com.worxbend.obsctl.relay.adapter
 
 import com.worxbend.obsctl.protocol.tunnel.TunnelProtocol
+import com.worxbend.obsctl.relay.application.AgentControl
 import com.worxbend.obsctl.relay.domain.{RelayConfig, RelayConfigSource}
 import java.util.concurrent.atomic.AtomicReference
 import scala.util.control.NonFatal
@@ -19,6 +20,7 @@ final class ListenerFailed(listener: String, host: String, port: Int, cause: Thr
 /** The plain listener and the TLS-side listener on `listen.host` (SPEC 4.4). Only the TLS-side one has agent routes. */
 final class RelayListeners(
   configuration: RelayConfigSource,
+  control:       AgentControl,
   controlRoute:  ControlRoute,
   dataRoute:     DataRoute,
   clientRoute:   ClientRoute,
@@ -51,6 +53,9 @@ final class RelayListeners(
 
   def stop(): Unit =
     running.getAndSet(None).foreach { listeners =>
+      // Half-closing the TCP socket does not deliver the agent's onClose while the ping timer is armed.
+      control.release()
+      SocketClose.awaitPending()
       listeners.plain.foreach(_.stop())
       listeners.tls.stop()
       info("both listeners stopped")
@@ -73,6 +78,9 @@ final class RelayListeners(
       .withPort(port)
       .noHostCheck
       .withShutdownTimeoutMillis(config.limits.shutdownTimeout.toMillis)
+      // Ping is per listener. The TLS listener also carries the control channel; a peer that answers those pings is
+      // still lost when its Heartbeat stops (F20).
+      .withWebSocketPingIntervalMillis(config.limits.pingInterval.toMillis.toInt)
 
 final private case class RunningListeners(plain: Option[HttpServer], tls: HttpServer):
   def ports: ListenerPorts = ListenerPorts(plain = plain.map(_.localPort), tls = tls.localPort)
