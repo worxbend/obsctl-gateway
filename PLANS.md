@@ -304,7 +304,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `relay/`, `agent/`, `e2e/`.
   - Accept: an OBS close code reaches the client unchanged, including 4008 after a second Identify (S2). An OBS connection lost without a close frame closes the client with 1012. A client close ends the OBS connection. Losing the control channel closes every session with 1012.
   - Verify: `./mill e2e.test`.
-- [ ] **T2.2 Timeouts and liveness** (M)
+- [x] **T2.2 Timeouts and liveness** (M)
   - Do: from the T1.11 review, the session-open timer starts before `OpenSession` is sent, so that a failed send cannot leave the session waiting for good; the Identify timeout; the session-open budget; `Heartbeat` and `HeartbeatAck` on the control channel; Uni's ping towards clients and on data channels; closing on a dead peer.
   - Read: SPEC 4.2 rules 4 and 9, 4.3 (rule 7), 4.5 (limits), F7, F8, F20, the T0.5 note.
   - Depends: T2.1.
