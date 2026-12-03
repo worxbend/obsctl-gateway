@@ -311,14 +311,15 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `relay/`, `agent/`.
   - Accept: a client that never identifies is closed with 1008 after the timeout. A relay or an agent that stops answering is detected by heartbeat, and a silent client by ping, each within four ping intervals (S4).
   - Verify: `./mill relay.test + agent.test`.
-- [ ] **T2.3 Relay limits and slow consumers** (M)
+- [!] **T2.3 Relay limits and slow consumers** (M)
+  - Blocked: two reviews without a clean verdict. The unadopted-permit test reserves a slot, sleeps, then expects 101. It never checks that a later upgrade is 503 before the deadline, so a `tryReserve` that does not hold the slot still passes (`LimitsTest.scala` permit test, commit `7f9e24b` on `t2.3-relay-limits`). Not merged until a review is clean. A third fix round needs the owner.
   - Do: the message size limit; `max_sessions` and `max_pending_handshakes` enforced in the upgrade filter; `write_timeout_ms`; ending a stalled or overflowing session with 1013 from a thread that may block.
   - Read: SPEC 4.2 rules 2 and 7, 4.5 (limits), 4.7 (Resilience), 5 (Limits), F9, F10, F19, F21, R5, the T0.5 note.
   - Depends: T2.2.
   - Owns: `relay/`.
   - Accept: an oversized message ends only its own session, with 1009. A reader that stops reading has only its own session ended, within `write_timeout_ms` plus a margin, and memory stays bounded in the test. An upgrade beyond either limit gets 503.
   - Verify: `./mill relay.test`.
-- [ ] **T2.4 Agent resilience** (M)
+- [x] **T2.4 Agent resilience** (M)
   - Do: from the T1.9 review: a defect after `SessionReady` no longer sends `SessionFailed`; tests for OBS closing between Identified and `SessionReady` and for `CancelSession` while a session is still opening; one synchronisation scheme in `BridgedSession`, not a lock and an atomic reference together. Then: reconnect to the relay and to OBS with capped backoff and jitter; the OBS monitor connection with `ObsStatusChanged`; an explicit bound on what it queues towards the relay and towards OBS, because Uni's client send never blocks; clean shutdown.
   - Read: SPEC 4.3 (last paragraph), 4.7 (Resilience), F19, S3.
   - Depends: T2.2.
