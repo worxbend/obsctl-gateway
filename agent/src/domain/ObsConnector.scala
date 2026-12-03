@@ -9,5 +9,12 @@ trait ObsConnector:
     */
   def open(request: ObsSessionRequest, sink: ObsFrameSink): Either[SessionFailure, ObsPipe]
 
+  /** One light connection that stays open after Identified and reports reachability. It subscribes to no events. */
+  def watch(sink: ObsFrameSink): Either[SessionFailure, ObsSight]
+
   /** Connects once, reads OBS's Hello and leaves. An OBS that cannot be reached is a status, not a failure. */
   def probe(): ObsStatus
+
+object ObsConnector:
+  val Unreachable: ObsStatus =
+    ObsStatus(reachable = false, obsStudioVersion = None, obsWebSocketVersion = None, rpcVersion = None)

@@ -18,6 +18,9 @@ private[adapter] object ObsClientHandshake:
   private val GoingAway       = 1001
   private val AbnormalClosure = 1006
 
+  /** Subscribing to nothing keeps the monitor from receiving the client's events. */
+  private val NoEvents = 0L
+
   val Unreachable: ObsStatus =
     ObsStatus(reachable = false, obsStudioVersion = None, obsWebSocketVersion = None, rpcVersion = None)
 
@@ -34,15 +37,20 @@ private[adapter] object ObsClientHandshake:
 
   /** Hello alone carries the versions the relay needs (F3). */
   val probe: String => HandshakeStep[ObsStatus] =
+    helloText => withHello(text = helloText)(hello => HandshakeStep.Done(value = statusOf(hello = hello)))
+
+  /** Hello, then Identify at Hello's rpc version with no event subscriptions, then Identified. The socket stays open. */
+  def watch(password: Sensitive[String]): String => HandshakeStep[ObsStatus] =
     helloText =>
       withHello(text = helloText): hello =>
-        HandshakeStep.Done(value =
-          ObsStatus(
-            reachable           = true,
-            obsStudioVersion    = Option(hello.obsStudioVersion).filter(_ != Hello.UnknownObsStudioVersion),
-            obsWebSocketVersion = Some(hello.obsWebSocketVersion),
-            rpcVersion          = Some(hello.rpcVersion),
-          )
+        val identify = Identify(
+          rpcVersion         = hello.rpcVersion,
+          authentication     = hello.authentication.map(ObsAuthentication.respond(password = password, _)),
+          eventSubscriptions = Some(NoEvents),
+        )
+        HandshakeStep.Answer(
+          frame = HandshakeCodec.encodeIdentify(identify),
+          next  = text => identifiedStatus(text = text, status = statusOf(hello = hello)),
         )
 
   /** Why OBS ended the connection before Identified. 1001 is OBS shutting down and 1006 a drop without a close frame:
@@ -52,6 +60,19 @@ private[adapter] object ObsClientHandshake:
     if code == ObsCloseCode.AuthenticationFailed.code then SessionFailure.ObsAuthFailed
     else if code == GoingAway || code == AbnormalClosure then SessionFailure.ObsUnreachable
     else SessionFailure.ObsRejected
+
+  private def statusOf(hello: Hello): ObsStatus =
+    ObsStatus(
+      reachable           = true,
+      obsStudioVersion    = Option(hello.obsStudioVersion).filter(_ != Hello.UnknownObsStudioVersion),
+      obsWebSocketVersion = Some(hello.obsWebSocketVersion),
+      rpcVersion          = Some(hello.rpcVersion),
+    )
+
+  private def identifiedStatus(text: String, status: ObsStatus): HandshakeStep[ObsStatus] =
+    HandshakeCodec
+      .decodeIdentified(text)
+      .fold(_ => HandshakeStep.Failed(failure = SessionFailure.ObsRejected), _ => HandshakeStep.Done(value = status))
 
   private def identified(text: String): HandshakeStep[Int] =
     HandshakeCodec

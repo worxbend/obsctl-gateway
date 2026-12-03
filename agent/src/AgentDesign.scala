@@ -1,7 +1,7 @@
 package com.worxbend.obsctl.agent
 
 import com.worxbend.obsctl.agent.adapter.UniObsConnector
-import com.worxbend.obsctl.agent.application.{AgentSessions, RelayControl}
+import com.worxbend.obsctl.agent.application.{AgentSessions, ReconnectSchedule, RelayControl}
 import com.worxbend.obsctl.agent.domain.{AgentConfig, GatewayDialer, ObsConnector}
 import scala.concurrent.duration.DurationInt
 import wvlet.uni.design.Design
@@ -19,6 +19,7 @@ object AgentDesign:
         UniObsConnector(url = config.obs.url, password = config.obs.password, timeout = ObsTimeout)
       )
       .bindInstance[GatewayDialer](gateway)
+      .bindInstance[ReconnectSchedule](ReconnectSchedule.Steady)
       .bindSingleton[AgentSessions]
       .onShutdown(_.stopAll())
       .bindSingleton[RelayControl]

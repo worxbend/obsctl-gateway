@@ -15,7 +15,10 @@ import com.worxbend.obs.websocket.client.transport.sttp.SttpObsClient
 import com.worxbend.obsctl.kernel.Sensitive
 import com.worxbend.obsctl.protocol.obs.{HandshakeCodec, ObsAuthentication}
 import com.worxbend.obsctl.testkit.FakeObsServer
+import java.net.{InetSocketAddress, Socket}
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.{CompletableFuture, CountDownLatch, LinkedBlockingQueue, TimeUnit}
+import scala.util.Try
 import wvlet.uni.http.{Http, WebSocketContext, WebSocketHandler}
 import scala.annotation.tailrec
 import wvlet.uni.test.*
@@ -31,6 +34,7 @@ class EndToEndTest extends UniTest:
   private val ScenesIntent      = 4L       // EventSubscription::Scenes, part of the client's default mask
   private val InputActiveIntent = 1L << 17 // EventSubscription::InputActiveStateChanged, high volume, opt-in only
   private val TimeoutMillis     = 10000L
+  private val StatusBoundMillis = 2000L
 
   private def withStack[A](body: RunningStack => A): A =
     LocalStack
@@ -43,10 +47,59 @@ class EndToEndTest extends UniTest:
 
   private def fakeOf(stack: RunningStack): FakeObsServer = stack.fakeObs.getOrElse(fail("the stack started no fake"))
 
-  private def connect[A](stack: RunningStack, password: String)(use: ObsSession => A): Either[ObsError, A] =
+  private def versionOf(url: String): Either[ObsError, String] =
+    connectUrl(url = url, password = GatewayPassword) { session =>
+      session.request(request = GetVersion()).map(_.obsVersion)
+    }.flatten
+
+  private def connectUrl[A](url: String, password: String)(use: ObsSession => A): Either[ObsError, A] =
     SttpObsClient.connect(config =
-      ObsConfig(uri = stack.clientUrl, passwordProvider = PasswordProvider.fixed(value = Some(password)))
+      ObsConfig(uri = url, passwordProvider = PasswordProvider.fixed(value = Some(password)))
     )(use = use)
+
+  private def connect[A](stack: RunningStack, password: String)(use: ObsSession => A): Either[ObsError, A] =
+    connectUrl(url = stack.clientUrl, password = password)(use = use)
+
+  private def withinBound(startNanos: Long): Unit =
+    val elapsed = (System.nanoTime() - startNanos) / 1_000_000L
+    if elapsed >= StatusBoundMillis then fail(s"the status change took $elapsed ms")
+
+  private def upgradeStatus(url: String): Int =
+    val uri    = java.net.URI.create(url)
+    val socket = new Socket()
+    try
+      socket.connect(new InetSocketAddress(uri.getHost, uri.getPort), StatusBoundMillis.toInt)
+      socket.setSoTimeout(StatusBoundMillis.toInt)
+      val request =
+        s"GET / HTTP/1.1\r\nHost: ${uri.getHost}:${uri.getPort}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+          "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+      socket.getOutputStream.write(request.getBytes(StandardCharsets.UTF_8))
+      socket.getOutputStream.flush()
+      val line = readLine(in = socket.getInputStream)
+      line.split(" ", 3) match
+        case Array(_, code, _*) => code.toIntOption.getOrElse(fail(s"no status in '$line'"))
+        case _                  => fail(s"no status in '$line'")
+    finally socket.close()
+
+  private def readLine(in: java.io.InputStream): String =
+    val builder = new StringBuilder
+    var next    = in.read()
+    while next >= 0 && next != '\n' do
+      if next != '\r' then builder.append(next.toChar)
+      next = in.read()
+    builder.toString
+
+  private def rebindObs(fake: FakeObsServer): FakeObsServer =
+    val settings = fake.settings.copy(port = fake.port)
+    rebind(left = 50, open = () => FakeObsServer.start(settings = settings))
+
+  private def rebind[A](left: Int, open: () => A): A =
+    Try(open()) match
+      case scala.util.Success(value)         => value
+      case scala.util.Failure(_) if left > 0 =>
+        Thread.sleep(20)
+        rebind(left = left - 1, open = open)
+      case scala.util.Failure(error) => throw error
 
   /** Repeats `attempt` until it holds; for what the fake applies on its own thread. */
   @tailrec
@@ -149,11 +202,52 @@ class EndToEndTest extends UniTest:
 
   test("a wrong gateway password is closed with 4009 and never reaches OBS") {
     withStack { stack =>
+      val fake = fakeOf(stack)
+      eventually(deadline = deadline)(fake.identifiedConnections >= 1) shouldBe true
+      val identified = fake.identifiedConnections
       connect(stack = stack, password = "not-the-gateway-password")(_ => ()) shouldMatch {
         case Left(ObsError.Authentication(_, Some(4009))) =>
       }
-      fakeOf(stack).identifiedConnections shouldBe 0
+      // The agent's monitor is identified. The refused client adds none.
+      fake.identifiedConnections shouldBe identified
     }
+  }
+
+  test("S3: a stopped agent refuses the client with 503, and the next attempt succeeds when it returns") {
+    LocalStack
+      .withDoor(gatewayPassword = Sensitive(GatewayPassword), environment = Environment) { door =>
+        upgradeStatus(url = door.clientUrl) shouldBe 503
+        val agent = door.connectAgent().fold(problem => fail(problem), identity)
+        try versionOf(url = door.clientUrl) shouldBe Right("31.1.2")
+        finally agent.close()
+        upgradeStatus(url = door.clientUrl) shouldBe 503
+      }
+      .fold(problem => fail(problem), identity)
+  }
+
+  test("restarting the fake OBS is recovered without restarting the agent, within 2s") {
+    LocalStack
+      .withDoor(gatewayPassword = Sensitive(GatewayPassword), environment = Environment) { door =>
+        val agent = door.connectAgent().fold(problem => fail(problem), identity)
+        try
+          versionOf(url = door.clientUrl) shouldBe Right("31.1.2")
+          val downAt = System.nanoTime()
+          door.fake.stop()
+          eventually(deadline = System.currentTimeMillis() + StatusBoundMillis)(
+            upgradeStatus(url = door.clientUrl) == 503
+          ) shouldBe true
+          withinBound(startNanos = downAt)
+          val again = rebindObs(fake = door.fake)
+          try
+            val upAt = System.nanoTime()
+            eventually(deadline = System.currentTimeMillis() + StatusBoundMillis)(
+              versionOf(url = door.clientUrl).isRight
+            ) shouldBe true
+            withinBound(startNanos = upAt)
+          finally again.close()
+        finally agent.close()
+      }
+      .fold(problem => fail(problem), identity)
   }
 
   test("S8: neither password appears in anything the stack logs during a run") {

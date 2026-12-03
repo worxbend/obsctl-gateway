@@ -12,6 +12,7 @@ import com.worxbend.obsctl.agent.domain.{
   ObsFrameSink,
   ObsPipe,
   ObsSessionRequest,
+  ObsSight,
 }
 import com.worxbend.obsctl.kernel.Sensitive
 import com.worxbend.obsctl.protocol.tunnel.{
@@ -32,7 +33,12 @@ import wvlet.uni.test.*
 
 class RelayControlTest extends UniTest:
   private val limits = Limits(pingIntervalMs = 5000, sessionOpenTimeoutMs = 2000, maxMessageBytes = 4194304)
-  private val obsUp  = ObsStatus(
+
+  /** Long enough that a heartbeat cannot arrive inside the status bound. */
+  private val quietLimits = Limits(pingIntervalMs = 60000, sessionOpenTimeoutMs = 2000, maxMessageBytes = 4194304)
+
+  private val StatusBoundMillis = 2000L
+  private val obsUp             = ObsStatus(
     reachable           = true,
     obsStudioVersion    = Some("31.1.2"),
     obsWebSocketVersion = Some("5.6.3"),
@@ -63,7 +69,12 @@ class RelayControlTest extends UniTest:
     }
 
   private def stubControl(gateway: StubDialer): RelayControl =
-    RelayControl(obs = DownObs, gateway = gateway, sessions = AgentSessions(obs = DownObs, gateway = gateway))
+    RelayControl(
+      obs      = DownObs,
+      gateway  = gateway,
+      sessions = AgentSessions(obs = DownObs, gateway = gateway),
+      schedule = ReconnectSchedule.Prompt,
+    )
 
   private def eventually(condition: => Boolean): Boolean =
     val deadline = System.nanoTime() + 5_000_000_000L
@@ -163,6 +174,15 @@ class RelayControlTest extends UniTest:
     gateway.links(0).closeCodes shouldBe Vector.empty
   }
 
+  test("a second disconnect is harmless") {
+    val gateway = StubDialer()
+    val control = stubControl(gateway = gateway)
+    control.connect(): Unit
+    control.disconnect()
+    control.disconnect()
+    gateway.links.head.closeCodes shouldBe Vector(1001)
+  }
+
   test("shutting the design down closes the control channel with 1001") {
     Using.resource(ScriptedRelay.start()) { relay =>
       withControl(obsUrl = s"ws://127.0.0.1:${closedPort()}", relayPort = relay.port)(_.connect()): Unit
@@ -170,13 +190,75 @@ class RelayControlTest extends UniTest:
     }
   }
 
+  test("restarting the relay is recovered without restarting the agent") {
+    withFakeObs { obsUrl =>
+      val first = ScriptedRelay.listen(port = 0)
+      val port  = first.port
+      try
+        withControl(obsUrl = obsUrl, relayPort = port) { control =>
+          control.connect().fold(unreachable => fail(unreachable.detail), _ => ()): Unit
+          first.nextMessage() shouldMatch { case _: AgentMessage.AgentHello => }
+          first.close()
+          val second = rebindRelay(port = port)
+          try second.nextMessage() shouldMatch { case _: AgentMessage.AgentHello => }
+          finally second.close()
+        }
+      finally first.close()
+    }
+  }
+
+  test("an OBS status change reaches the relay within 2s") {
+    val settings = FakeObsSettings.withPassword(password = Sensitive(ObsPassword))
+    val fake     = FakeObsServer.start(settings = settings)
+    try
+      Using.resource(ScriptedRelay.start()) { relay =>
+        withControl(obsUrl = fake.url, relayPort = relay.port) { control =>
+          control.connect().fold(unreachable => fail(unreachable.detail), status => status.reachable shouldBe true)
+          relay.nextMessage() shouldMatch { case AgentMessage.AgentHello(_, _, obs) if obs.reachable => }
+          relay.send(message =
+            RelayMessage.Welcome(limits = quietLimits, gatewayCertificates = Set(fingerprint(GatewayText)))
+          )
+          eventually(fake.identifiedConnections >= 1) shouldBe true
+          val downAt = System.nanoTime()
+          fake.stop()
+          relay.nextMessage() shouldBe AgentMessage.ObsStatusChanged(obs = obsDown)
+          withinBound(startNanos = downAt)
+          val again = rebindObs(settings = settings.copy(port = fake.port))
+          try
+            val upAt = System.nanoTime()
+            relay.nextMessage() shouldBe AgentMessage.ObsStatusChanged(obs = obsUp)
+            withinBound(startNanos = upAt)
+          finally again.close()
+        }
+      }
+    finally fake.close()
+  }
+
+  private def withinBound(startNanos: Long): Unit =
+    val elapsed = (System.nanoTime() - startNanos) / 1_000_000L
+    if elapsed >= StatusBoundMillis then fail(s"the status change took $elapsed ms")
+
+  private def rebindRelay(port: Int): ScriptedRelay = rebind(left = 50, open = () => ScriptedRelay.listen(port = port))
+
+  private def rebindObs(settings: FakeObsSettings): FakeObsServer =
+    rebind(left = 50, open = () => FakeObsServer.start(settings = settings))
+
+  private def rebind[A](left: Int, open: () => A): A =
+    scala.util.Try(open()) match
+      case scala.util.Success(value)         => value
+      case scala.util.Failure(_) if left > 0 =>
+        Thread.sleep(20)
+        rebind(left = left - 1, open = open)
+      case scala.util.Failure(error) => throw error
+
 /** An OBS that is never reachable; sessions are not opened in these tests. */
 private object DownObs extends ObsConnector:
   def open(request: ObsSessionRequest, sink: ObsFrameSink): Either[SessionFailure, ObsPipe] =
     Left(SessionFailure.ObsUnreachable)
 
-  def probe(): ObsStatus =
-    ObsStatus(reachable = false, obsStudioVersion = None, obsWebSocketVersion = None, rpcVersion = None)
+  def watch(sink: ObsFrameSink): Either[SessionFailure, ObsSight] = Left(SessionFailure.ObsUnreachable)
+
+  def probe(): ObsStatus = ObsConnector.Unreachable
 
 /** Hands out a new link for every dial and keeps the sink of the last one, so a test can play the connection. */
 final private class StubDialer extends GatewayDialer:
@@ -203,5 +285,7 @@ final private class StubLink extends GatewayLink:
   def closeCodes: Vector[Int] = codes.asScala.toVector
 
   def send(frame: String): Unit = ()
+
+  def queuedBytes: Long = 0L
 
   def close(code: Int, reason: String): Unit = codes.add(code): Unit

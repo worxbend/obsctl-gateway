@@ -8,5 +8,8 @@ trait ObsPipe:
 
   def send(frame: String): Unit
 
+  /** Bytes `send` has handed to the socket and OBS has not taken yet. */
+  def queuedBytes: Long
+
   /** Ends the connection; the sink hears `code` at once. */
   def close(code: Int, reason: String): Unit

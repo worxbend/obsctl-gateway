@@ -4,4 +4,7 @@ package com.worxbend.obsctl.agent.domain
 trait GatewayLink:
   def send(frame: String): Unit
 
+  /** Bytes `send` has handed to the socket and the peer has not taken yet. */
+  def queuedBytes: Long
+
   def close(code: Int, reason: String): Unit

@@ -1,5 +1,6 @@
 package com.worxbend.obsctl.e2e
 
+import com.worxbend.obsctl.agent.adapter.ClientQueue
 import com.worxbend.obsctl.agent.domain.{GatewayDialer, GatewayFrameSink, GatewayLink, GatewayUnreachable}
 import com.worxbend.obsctl.kernel.CertificateFingerprint
 import com.worxbend.obsctl.protocol.tunnel.TunnelProtocol
@@ -48,5 +49,7 @@ final private class OneLinkHandler(sink: GatewayFrameSink) extends WebSocketHand
 
 final private class ContextLink(socket: WebSocketContext) extends GatewayLink:
   def send(frame: String): Unit = socket.send(frame)
+
+  def queuedBytes: Long = ClientQueue.queuedBytes(socket = socket)
 
   def close(code: Int, reason: String): Unit = socket.close(code, reason)

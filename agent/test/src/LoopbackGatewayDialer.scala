@@ -1,5 +1,6 @@
 package com.worxbend.obsctl.agent
 
+import com.worxbend.obsctl.agent.adapter.ClientQueue
 import com.worxbend.obsctl.agent.domain.{GatewayDialer, GatewayFrameSink, GatewayLink, GatewayUnreachable}
 import com.worxbend.obsctl.protocol.tunnel.TunnelProtocol
 import java.util.concurrent.CompletableFuture
@@ -46,5 +47,7 @@ final private class SinkHandler(sink: GatewayFrameSink) extends WebSocketHandler
 
 final private class ContextLink(socket: WebSocketContext) extends GatewayLink:
   def send(frame: String): Unit = socket.send(frame)
+
+  def queuedBytes: Long = ClientQueue.queuedBytes(socket = socket)
 
   def close(code: Int, reason: String): Unit = socket.close(code, reason)

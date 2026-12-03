@@ -1,6 +1,6 @@
 package com.worxbend.obsctl.agent.adapter
 
-import com.worxbend.obsctl.agent.domain.{ObsConnector, ObsFrameSink, ObsPipe, ObsSessionRequest}
+import com.worxbend.obsctl.agent.domain.{ObsConnector, ObsFrameSink, ObsPipe, ObsSessionRequest, ObsSight}
 import com.worxbend.obsctl.kernel.Sensitive
 import com.worxbend.obsctl.protocol.tunnel.{ObsStatus, SessionFailure}
 import scala.concurrent.duration.FiniteDuration
@@ -21,6 +21,13 @@ final class UniObsConnector(url: String, password: Sensitive[String], timeout: F
   def open(request: ObsSessionRequest, sink: ObsFrameSink): Either[SessionFailure, ObsPipe] =
     val socket = connect(firstStep = ObsClientHandshake.session(request = request, password = password), sink = sink)
     socket.await(timeout = timeout).map(negotiated => SocketPipe(socket = socket, negotiatedRpcVersion = negotiated))
+
+  def watch(sink: ObsFrameSink): Either[SessionFailure, ObsSight] =
+    val socket = connect(firstStep = ObsClientHandshake.watch(password = password), sink = sink)
+    socket.await(timeout = timeout).map { status =>
+      val negotiated = status.rpcVersion.getOrElse(1)
+      ObsSight(status = status, pipe = SocketPipe(socket = socket, negotiatedRpcVersion = negotiated))
+    }
 
   def probe(): ObsStatus =
     val socket = connect(firstStep = ObsClientHandshake.probe, sink = UniObsConnector.IgnoredFrames)
@@ -48,5 +55,7 @@ object UniObsConnector:
 
 final private class SocketPipe(socket: ObsSocket[?], val negotiatedRpcVersion: Int) extends ObsPipe:
   def send(frame: String): Unit = socket.send(frame = frame)
+
+  def queuedBytes: Long = socket.queuedBytes
 
   def close(code: Int, reason: String): Unit = socket.close(code = code, reason = reason)

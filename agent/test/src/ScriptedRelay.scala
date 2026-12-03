@@ -48,13 +48,16 @@ final class ScriptedRelay private (
 object ScriptedRelay:
   private[agent] val TimeoutMillis = 5000L
 
-  def start(): ScriptedRelay =
+  def start(): ScriptedRelay = listen(port = 0)
+
+  /** `port` 0 asks the system to choose. A restart binds the port the previous relay released. */
+  def listen(port: Int): ScriptedRelay =
     val recorder     = Recorder()
     val dataChannels = LinkedBlockingQueue[ScriptedDataChannel]()
     val server       = Http.server
       .withName("scripted-relay")
       .withHost("127.0.0.1")
-      .withPort(0)
+      .withPort(port)
       .withShutdownTimeoutMillis(0)
       .withWebSocketRoute(TunnelProtocol.Routes.Control)(_ => recorder)
       .withWebSocketRoute(TunnelProtocol.Routes.Data) { upgrade =>

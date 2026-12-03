@@ -2,8 +2,8 @@ package com.worxbend.obsctl.e2e
 
 import com.worxbend.obsctl.agent.AgentDesign
 import com.worxbend.obsctl.agent.adapter.AgentConfigReader
-import com.worxbend.obsctl.agent.application.RelayControl
-import com.worxbend.obsctl.agent.domain.AgentConfig
+import com.worxbend.obsctl.agent.application.{ReconnectSchedule, RelayControl}
+import com.worxbend.obsctl.agent.domain.{AgentConfig, GatewayDialer}
 import com.worxbend.obsctl.kernel.{CertificateFingerprint, Sensitive, StopSignal}
 import com.worxbend.obsctl.protocol.tunnel.ObsStatus
 import com.worxbend.obsctl.relay.RelayDesign
@@ -17,6 +17,7 @@ import java.security.SecureRandom
 import java.util.{Base64, Comparator}
 import scala.annotation.tailrec
 import scala.util.{Try, Using}
+import wvlet.uni.design.{Design, Session}
 
 /** Where the stack finds OBS: a `FakeObsServer` it starts itself, or an OBS already running at `url`. */
 enum ObsTarget:
@@ -25,6 +26,13 @@ enum ObsTarget:
 
 /** `host` is what the relay's listeners bind (`listen.host`); `plainPort` 0 lets the system choose. */
 final case class StackOptions(obs: ObsTarget, host: String, plainPort: Int)
+
+/** A relay and fake OBS, with a way to start and stop the agent against them. */
+final case class RelayDoor(clientUrl: String, fake: FakeObsServer, connectAgent: () => Either[String, AgentLease])
+
+/** One running agent. `close` stops it and leaves the relay up. */
+final class AgentLease(session: Session) extends AutoCloseable:
+  def close(): Unit = session.close()
 
 /** What a running stack offers: the address a client dials, with a note when that is not simply the bound host, and
   * the fake OBS when the stack started one.
@@ -164,7 +172,7 @@ object LocalStack:
             tlsSidePort      = ports.fold(0)(_.tls),
             agentCertificate = relayConfig.trust.agentCertificates.head,
           )
-          AgentDesign.of(config = agentConfig, gateway = dialer).withSession { agentSession =>
+          agentDesign(config = agentConfig, gateway = dialer).withSession { agentSession =>
             val control = agentSession.build[RelayControl]
             for
               obs <-
@@ -180,6 +188,59 @@ object LocalStack:
           }
         }
       catch case failed: ListenerFailed => Left(failed.getMessage)
+
+  /** Relay and fake OBS only. `connectAgent` starts an agent against that relay; closing the lease stops it. */
+  def withDoor[A](gatewayPassword: Sensitive[String], environment: Map[String, String])(body: RelayDoor => A)
+    : Either[String, A] =
+    val obsPassword = environment.getOrElse(ObsPasswordVariable, generatedPassword())
+    val settings    = FakeObsSettings.withPassword(password = Sensitive(obsPassword))
+    Using.resource(FakeObsServer.start(settings = settings)) { fake =>
+      loadConfigs(
+        host            = DefaultHost,
+        plainPort       = 0,
+        obsUrl          = fake.url,
+        gatewayPassword = gatewayPassword,
+        environment     = environment.updated(ObsPasswordVariable, obsPassword),
+      ).flatMap { (relayConfig, agentConfig) =>
+        val relaySession = RelayDesign.of(config = relayConfig).newSession
+        // Nullary on purpose: `start()` is the by-name overload, which shuts the session down after the body.
+        relaySession.start
+        try
+          val ports         = relaySession.build[RelayListeners].ports
+          val plain         = ports.flatMap(_.plain).getOrElse(throw IllegalStateException("the plain listener is off"))
+          val (dialHost, _) = reachableHost(listenHost = DefaultHost, port = plain)
+          val dialer        = DirectGatewayDialer(
+            host             = dialHost,
+            tlsSidePort      = ports.fold(0)(_.tls),
+            agentCertificate = relayConfig.trust.agentCertificates.head,
+          )
+          Right(body(RelayDoor(
+            clientUrl    = s"ws://$dialHost:$plain",
+            fake         = fake,
+            connectAgent = () => openAgent(config = agentConfig, gateway = dialer),
+          )))
+        catch case failed: ListenerFailed => Left(failed.getMessage)
+        finally relaySession.close()
+      }
+    }
+
+  private def agentDesign(config: AgentConfig, gateway: GatewayDialer): Design =
+    AgentDesign.of(config = config, gateway = gateway) +
+      Design.newDesign.bindInstance[ReconnectSchedule](ReconnectSchedule.Prompt)
+
+  private def openAgent(config: AgentConfig, gateway: GatewayDialer)
+    : Either[String, AgentLease] =
+    val session = agentDesign(config = config, gateway = gateway).newSession
+    // Nullary on purpose: `start()` is the by-name overload, which shuts the session down after the body.
+    session.start
+    val control = session.build[RelayControl]
+    val started =
+      for
+        _ <- control.connect().left.map(unreachable => s"the agent cannot reach the relay: ${unreachable.detail}")
+        _ <- awaitWelcome(control = control, deadline = System.currentTimeMillis() + WelcomeTimeoutMillis)
+      yield AgentLease(session = session)
+    started.left.foreach(_ => session.close())
+    started
 
   /** Writes both configuration files and reads them with the readers the binaries use; the files are gone after. */
   private def loadConfigs(

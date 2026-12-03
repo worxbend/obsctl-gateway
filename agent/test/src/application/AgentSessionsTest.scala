@@ -3,14 +3,34 @@ package com.worxbend.obsctl.agent.application
 import com.worxbend.obsctl.agent.{AgentTestDesign, Closed, LoopbackGatewayDialer, ScriptedDataChannel, ScriptedRelay}
 import com.worxbend.obsctl.agent.AgentConfigFixture.{AgentText, ObsPassword}
 import com.worxbend.obsctl.agent.adapter.{RecordingSink, UniObsConnector}
-import com.worxbend.obsctl.agent.domain.{GatewayDialer, GatewayFrameSink, GatewayLink, GatewayUnreachable}
-import com.worxbend.obsctl.agent.domain.ObsSessionRequest
+import com.worxbend.obsctl.agent.domain.{
+  GatewayDialer,
+  GatewayFrameSink,
+  GatewayLink,
+  GatewayUnreachable,
+  ObsConnector,
+  ObsFrameSink,
+  ObsPipe,
+  ObsSessionRequest,
+  ObsSight,
+  OutboundBound,
+}
 import com.worxbend.obsctl.kernel.Sensitive
 import com.worxbend.obsctl.protocol.obs.HandshakeCodec
-import com.worxbend.obsctl.protocol.tunnel.{AgentMessage, RelayMessage, SessionFailure, SessionId, TunnelProtocol}
+import com.worxbend.obsctl.protocol.tunnel.{
+  AgentMessage,
+  ObsStatus,
+  RelayMessage,
+  SessionFailure,
+  SessionId,
+  TunnelProtocol,
+}
 import com.worxbend.obsctl.testkit.{FakeObsServer, FakeObsSettings}
 import java.net.ServerSocket
+import java.util.concurrent.{CompletableFuture, CopyOnWriteArrayList, CountDownLatch, TimeUnit}
+import java.util.concurrent.atomic.AtomicInteger
 import scala.concurrent.duration.DurationInt
+import scala.jdk.CollectionConverters.*
 import scala.util.Using
 import wvlet.uni.test.*
 
@@ -29,7 +49,7 @@ class AgentSessionsTest extends UniTest:
   private def sessionId(number: Int): SessionId =
     SessionId.parse(text = f"$number%032x").getOrElse(throw IllegalArgumentException("not a session id"))
 
-  private def openSession(sessionId: SessionId): RelayMessage =
+  private def openSession(sessionId: SessionId): RelayMessage.OpenSession =
     RelayMessage.OpenSession(sessionId = sessionId, rpcVersion = 1, eventSubscriptions = Some(obsctlSubscriptions))
 
   /** A port nothing listens on. */
@@ -56,6 +76,10 @@ class AgentSessionsTest extends UniTest:
     relay.send(message = openSession(sessionId = sessionId))
     relay.nextMessage() shouldBe AgentMessage.SessionReady(sessionId = sessionId, negotiatedRpcVersion = 1)
     relay.nextDataChannel()
+
+  /** The monitor keeps one identified connection for the life of the agent. */
+  private def awaitMonitor(fake: FakeObsServer): Unit =
+    eventually(fake.identifiedConnections >= 1) shouldBe true
 
   private def eventually(condition: => Boolean): Boolean =
     val deadline = System.nanoTime() + 5_000_000_000L
@@ -113,7 +137,11 @@ class AgentSessionsTest extends UniTest:
           RelayMessage.OpenSession(sessionId = firstSession, rpcVersion = 1, eventSubscriptions = None)
         )
         relay.nextMessage() shouldBe AgentMessage.SessionReady(sessionId = firstSession, negotiatedRpcVersion = 1)
-        val identify = fake.received.map(_.text).headOption.getOrElse(fail("OBS received no Identify"))
+        // The monitor's Identify subscribes to nothing. The session's is the one that leaves the field out.
+        val identify = fake.received
+          .map(_.text)
+          .find(text => HandshakeCodec.decodeIdentify(text).exists(_.eventSubscriptions.isEmpty))
+          .getOrElse(fail("OBS received no Identify without eventSubscriptions"))
         identify shouldNotContain "eventSubscriptions"
         HandshakeCodec.decodeIdentify(identify).map(_.eventSubscriptions) shouldBe Right(None)
       }
@@ -156,10 +184,11 @@ class AgentSessionsTest extends UniTest:
       Using.resource(ScriptedRelay.start()) { relay =>
         val gateway = ControlOnlyDialer(control = LoopbackGatewayDialer(port = relay.port, certificate = AgentText))
         withAgentOn(relay = relay, obsUrl = fake.url, gateway = gateway) {
+          awaitMonitor(fake  = fake)
           relay.send(message = openSession(sessionId = firstSession))
           relay.nextMessage() shouldBe
             AgentMessage.SessionFailed(sessionId = firstSession, reason = SessionFailure.Internal)
-          eventually(fake.openConnections == 0) shouldBe true
+          eventually(fake.openConnections == 1) shouldBe true
         }
       }
     }
@@ -168,10 +197,11 @@ class AgentSessionsTest extends UniTest:
   test("CancelSession closes the OBS connection and the data channel") {
     withFakeObs(settings = protectedObs) { fake =>
       withAgent(obsUrl = fake.url) { relay =>
+        awaitMonitor(fake = fake)
         val channel = bridged(relay = relay, sessionId = firstSession)
-        eventually(fake.identifiedConnections == 1) shouldBe true
+        eventually(fake.identifiedConnections == 2) shouldBe true
         relay.send(message = RelayMessage.CancelSession(sessionId = firstSession))
-        eventually(fake.openConnections == 0) shouldBe true
+        eventually(fake.openConnections == 1) shouldBe true
         channel.awaitClose() shouldBe Closed(code = 1000, reason = "session cancelled")
       }
     }
@@ -205,10 +235,11 @@ class AgentSessionsTest extends UniTest:
   test("a closed data channel ends the OBS connection") {
     withFakeObs(settings = protectedObs) { fake =>
       withAgent(obsUrl = fake.url) { relay =>
+        awaitMonitor(fake = fake)
         val channel = bridged(relay = relay, sessionId = firstSession)
-        eventually(fake.identifiedConnections == 1) shouldBe true
+        eventually(fake.identifiedConnections == 2) shouldBe true
         channel.close(code = 1000, reason = "client left")
-        eventually(fake.openConnections == 0) shouldBe true
+        eventually(fake.openConnections == 1) shouldBe true
       }
     }
   }
@@ -216,10 +247,11 @@ class AgentSessionsTest extends UniTest:
   test("a binary frame on the data channel closes both sides with 1008") {
     withFakeObs(settings = protectedObs) { fake =>
       withAgent(obsUrl = fake.url) { relay =>
-        val channel = bridged(relay = relay, sessionId = firstSession)
+        awaitMonitor(fake        = fake)
+        val channel        = bridged(relay = relay, sessionId = firstSession)
         channel.sendBinary(bytes = Array[Byte](1, 2, 3))
         channel.awaitClose().code shouldBe 1008
-        eventually(fake.openConnections == 0) shouldBe true
+        eventually(fake.openConnections == 1) shouldBe true
       }
     }
   }
@@ -227,6 +259,7 @@ class AgentSessionsTest extends UniTest:
   test("two sessions run side by side, each on its own OBS connection, and one ending leaves the other") {
     withFakeObs(settings = protectedObs) { fake =>
       withAgent(obsUrl = fake.url) { relay =>
+        awaitMonitor(fake  = fake)
         relay.send(message = openSession(sessionId = firstSession))
         relay.send(message = openSession(sessionId = secondSession))
         Set(relay.nextMessage(), relay.nextMessage()) shouldBe Set(
@@ -234,12 +267,133 @@ class AgentSessionsTest extends UniTest:
           AgentMessage.SessionReady(sessionId = secondSession, negotiatedRpcVersion = 1),
         )
         val channels = Seq(relay.nextDataChannel(), relay.nextDataChannel()).map(c => c.sessionHeader -> c).toMap
-        eventually(fake.identifiedConnections == 2) shouldBe true
+        eventually(fake.identifiedConnections == 3) shouldBe true
         channels(Some(firstSession.text)).close(code = 1000, reason = "client left")
-        eventually(fake.openConnections == 1) shouldBe true
+        eventually(fake.openConnections == 2) shouldBe true
         val survivor = channels(Some(secondSession.text))
         survivor.send(text = getVersion)
         survivor.nextFrame() shouldContain "\"requestId\":\"übung-1\""
+      }
+    }
+  }
+
+  test("a defect after SessionReady does not send SessionFailed") {
+    val pipe     = HeldPipe(queuedBytes = 0L)
+    val messages = CopyOnWriteArrayList[AgentMessage]()
+    val sessions = AgentSessions(
+      obs     = FixedObs(pipe = pipe),
+      gateway = DataLinkDialer(link = HeldLink(queuedBytes = 0L), beforeReturn = () => ()),
+    )
+    sessions.open(
+      request = openSession(sessionId = firstSession),
+      reply   = message =>
+        messages.add(message): Unit
+        if message.isInstanceOf[AgentMessage.SessionReady] then throw IllegalStateException("defect after ready"),
+    )
+    pipe.closed.get(5, TimeUnit.SECONDS): Unit
+    messages.asScala.toVector.exists(_.isInstanceOf[AgentMessage.SessionFailed]) shouldBe false
+    messages.asScala.toVector shouldBe Vector(
+      AgentMessage.SessionReady(sessionId = firstSession, negotiatedRpcVersion = 1)
+    )
+  }
+
+  test("OBS closing after Identified and before SessionReady sends SessionFailed and closes the data channel") {
+    val sinkReady = CountDownLatch(1)
+    val obs       = ClosingObs(sinkReady = sinkReady)
+    val link      = HeldLink(queuedBytes = 0L)
+    val messages  = CopyOnWriteArrayList[AgentMessage]()
+    val sessions  = AgentSessions(obs = obs, gateway = DataLinkDialer(link = link, beforeReturn = obs.closeFromObs))
+    sessions.open(request = openSession(sessionId = firstSession), reply = message => messages.add(message): Unit)
+    sinkReady.await(5, TimeUnit.SECONDS) shouldBe true
+    eventually(messages.asScala.exists(_.isInstanceOf[AgentMessage.SessionFailed])) shouldBe true
+    messages.asScala.toVector shouldBe Vector(
+      AgentMessage.SessionFailed(sessionId = firstSession, reason = SessionFailure.ObsUnreachable)
+    )
+    link.closed.get(5, TimeUnit.SECONDS) shouldBe 1001
+  }
+
+  test("OBS closing during the data dial, when that dial then fails, sends SessionFailed and not SessionReady") {
+    val sinkReady = CountDownLatch(1)
+    val obs       = ClosingObs(sinkReady = sinkReady)
+    val messages  = CopyOnWriteArrayList[AgentMessage]()
+    val sessions  = AgentSessions(obs = obs, gateway = FailingDataDialer(beforeReturn = obs.closeFromObs))
+    sessions.open(request = openSession(sessionId = firstSession), reply = message => messages.add(message): Unit)
+    sinkReady.await(5, TimeUnit.SECONDS) shouldBe true
+    eventually(messages.asScala.exists(_.isInstanceOf[AgentMessage.SessionFailed])) shouldBe true
+    messages.asScala.toVector shouldBe Vector(
+      AgentMessage.SessionFailed(sessionId = firstSession, reason = SessionFailure.ObsUnreachable)
+    )
+  }
+
+  test("CancelSession while OBS is still opening does not send SessionReady") {
+    val entered  = CountDownLatch(1)
+    val release  = CountDownLatch(1)
+    val pipe     = HeldPipe(queuedBytes = 0L)
+    val messages = CopyOnWriteArrayList[AgentMessage]()
+    val sessions = AgentSessions(
+      obs     = BlockingObs(entered = entered, release = release, pipe = pipe),
+      gateway = DataLinkDialer(link = HeldLink(queuedBytes = 0L), beforeReturn = () => ()),
+    )
+    sessions.open(request = openSession(sessionId = firstSession), reply = message => messages.add(message): Unit)
+    entered.await(5, TimeUnit.SECONDS) shouldBe true
+    sessions.cancel(sessionId = firstSession)
+    release.countDown()
+    pipe.closed.get(5, TimeUnit.SECONDS): Unit
+    messages.asScala.toVector.exists(_.isInstanceOf[AgentMessage.SessionReady]) shouldBe false
+  }
+
+  test("a frame is not queued toward OBS once the bound is reached") {
+    val sent     = AtomicInteger(0)
+    val pipe     = CountingPipe(queuedBytes = OutboundBound.MaxQueuedBytes, sent = sent)
+    val ready    = CountDownLatch(1)
+    val dialer   = CapturingDialer(link = HeldLink(queuedBytes = 0L))
+    val sessions = AgentSessions(obs = FixedObs(pipe = pipe), gateway = dialer)
+    sessions.open(
+      request = openSession(sessionId = firstSession),
+      reply   = {
+        case _: AgentMessage.SessionReady => ready.countDown()
+        case _                            => ()
+      },
+    )
+    ready.await(5, TimeUnit.SECONDS) shouldBe true
+    dialer.sink.received(link = dialer.link, frame = "x")
+    pipe.closed.get(5, TimeUnit.SECONDS) shouldBe 1001
+    sent.get() shouldBe 0
+  }
+
+  test("frames OBS sends before the data channel is open are not buffered past the bound") {
+    val pipe     = HeldPipe(queuedBytes = 0L)
+    val messages = CopyOnWriteArrayList[AgentMessage]()
+    val frame    = "z" * (OutboundBound.MaxQueuedBytes.toInt + 1)
+    val sessions = AgentSessions(
+      obs     = EarlyFlood(pipe = pipe, frame = frame),
+      gateway = DataLinkDialer(link = HeldLink(queuedBytes = 0L), beforeReturn = () => ()),
+    )
+    sessions.open(request = openSession(sessionId = firstSession), reply = message => messages.add(message): Unit)
+    pipe.closed.get(5, TimeUnit.SECONDS) shouldBe 1001
+    messages.asScala.toVector shouldBe Vector.empty
+  }
+
+  test("a full queue toward the relay closes the data channel") {
+    withFakeObs(settings = protectedObs) { fake =>
+      withAgent(obsUrl = fake.url) { relay =>
+        awaitMonitor(fake = fake)
+        val channel = bridged(relay = relay, sessionId = firstSession)
+        val resting = fake.openConnections - 1
+        val blob    = "q" * 30000
+        channel.holdIncoming()
+        try
+          var sent = 0
+          while fake.openConnections > resting && sent < 500 do
+            fake.emit(
+              eventType   = "CurrentProgramSceneChanged",
+              eventIntent = scenesIntent,
+              eventData   = s"""{"sceneName":"$blob"}""",
+            ): Unit
+            sent += 1
+          fake.openConnections shouldBe resting
+        finally channel.releaseIncoming()
+        channel.awaitClose() shouldBe Closed(code = 1001, reason = OutboundBound.FullReason)
       }
     }
   }
@@ -256,6 +410,119 @@ class AgentSessionsTest extends UniTest:
       }
     }
   }
+
+/** An identified OBS connection whose close the test waits for. */
+final private class HeldPipe(val queuedBytes: Long) extends ObsPipe:
+  val closed = CompletableFuture[Int]()
+
+  def negotiatedRpcVersion: Int = 1
+
+  def send(frame: String): Unit = ()
+
+  def close(code: Int, reason: String): Unit = closed.complete(code): Unit
+
+/** Counts `send` so a test can see that a full queue never handed the frame on. */
+final private class CountingPipe(val queuedBytes: Long, sent: AtomicInteger) extends ObsPipe:
+  val closed = CompletableFuture[Int]()
+
+  def negotiatedRpcVersion: Int = 1
+
+  def send(frame: String): Unit = sent.incrementAndGet(): Unit
+
+  def close(code: Int, reason: String): Unit = closed.complete(code): Unit
+
+/** A data channel whose close the test waits for. */
+final private class HeldLink(val queuedBytes: Long) extends GatewayLink:
+  val closed = CompletableFuture[Int]()
+
+  def send(frame: String): Unit = ()
+
+  def close(code: Int, reason: String): Unit = closed.complete(code): Unit
+
+/** `open` returns `pipe` at once. */
+final private class FixedObs(pipe: ObsPipe) extends ObsConnector:
+  def open(request: ObsSessionRequest, sink: ObsFrameSink): Either[SessionFailure, ObsPipe] = Right(pipe)
+
+  def watch(sink: ObsFrameSink): Either[SessionFailure, ObsSight] = Left(SessionFailure.ObsUnreachable)
+
+  def probe(): ObsStatus = ObsConnector.Unreachable
+
+/** Blocks inside `open` until the test releases it, after signalling that it has entered. */
+final private class BlockingObs(entered: CountDownLatch, release: CountDownLatch, pipe: ObsPipe) extends ObsConnector:
+  def open(request: ObsSessionRequest, sink: ObsFrameSink): Either[SessionFailure, ObsPipe] =
+    entered.countDown()
+    release.await(5, TimeUnit.SECONDS): Unit
+    Right(pipe)
+
+  def watch(sink: ObsFrameSink): Either[SessionFailure, ObsSight] = Left(SessionFailure.ObsUnreachable)
+
+  def probe(): ObsStatus = ObsConnector.Unreachable
+
+/** Records the sink, then returns an identified pipe. `closeFromObs` ends that connection. */
+final private class ClosingObs(sinkReady: CountDownLatch) extends ObsConnector:
+  @volatile private var sink: Option[ObsFrameSink] = None
+
+  def open(request: ObsSessionRequest, sink: ObsFrameSink): Either[SessionFailure, ObsPipe] =
+    this.sink = Some(sink)
+    sinkReady.countDown()
+    Right(HeldPipe(queuedBytes = 0L))
+
+  def watch(sink: ObsFrameSink): Either[SessionFailure, ObsSight] = Left(SessionFailure.ObsUnreachable)
+
+  def closeFromObs(): Unit =
+    sink.foreach(_.closed(code = 1001, reason = "obs gone"))
+
+  def probe(): ObsStatus = ObsConnector.Unreachable
+
+/** Delivers one OBS frame before `open` returns, while the data channel is still absent. */
+final private class EarlyFlood(pipe: ObsPipe, frame: String) extends ObsConnector:
+  def open(request: ObsSessionRequest, sink: ObsFrameSink): Either[SessionFailure, ObsPipe] =
+    sink.received(frame = frame)
+    Right(pipe)
+
+  def watch(sink: ObsFrameSink): Either[SessionFailure, ObsSight] = Left(SessionFailure.ObsUnreachable)
+
+  def probe(): ObsStatus = ObsConnector.Unreachable
+
+/** Keeps the data-channel sink so a test can play a frame into the session. */
+final private class CapturingDialer(val link: GatewayLink) extends GatewayDialer:
+  private val kept = java.util.concurrent.atomic.AtomicReference[Option[GatewayFrameSink]](None)
+
+  def sink: GatewayFrameSink = kept.get().getOrElse(throw AssertionError("the data channel was not dialed"))
+
+  def dial(
+    route:   String,
+    headers: Map[String, String],
+    sink:    GatewayFrameSink,
+  ): Either[GatewayUnreachable, GatewayLink] =
+    if route == TunnelProtocol.Routes.Data then
+      kept.set(Some(sink))
+      Right(link)
+    else Left(GatewayUnreachable(detail = "no control route"))
+
+/** Dials the data channel to `link`. `beforeReturn` runs while the dial is still in progress. */
+final private class DataLinkDialer(link: GatewayLink, beforeReturn: () => Unit) extends GatewayDialer:
+  def dial(
+    route:   String,
+    headers: Map[String, String],
+    sink:    GatewayFrameSink,
+  ): Either[GatewayUnreachable, GatewayLink] =
+    if route == TunnelProtocol.Routes.Data then
+      beforeReturn()
+      Right(link)
+    else Left(GatewayUnreachable(detail = "no control route"))
+
+/** The data dial fails after `beforeReturn`, which is where OBS can close during the attempt. */
+final private class FailingDataDialer(beforeReturn: () => Unit) extends GatewayDialer:
+  def dial(
+    route:   String,
+    headers: Map[String, String],
+    sink:    GatewayFrameSink,
+  ): Either[GatewayUnreachable, GatewayLink] =
+    if route == TunnelProtocol.Routes.Data then
+      beforeReturn()
+      Left(GatewayUnreachable(detail = "data route refused"))
+    else Left(GatewayUnreachable(detail = "no control route"))
 
 /** Dials the control channel through `control` and refuses every data channel, as a relay without the route would. */
 final private class ControlOnlyDialer(control: GatewayDialer) extends GatewayDialer:

@@ -1,12 +1,14 @@
 package com.worxbend.obsctl.agent.application
 
 import com.worxbend.obsctl.agent.domain.{
+  AgentCloseCode,
   AgentRelease,
   GatewayDialer,
   GatewayFrameSink,
   GatewayLink,
   GatewayUnreachable,
   ObsConnector,
+  OutboundBound,
 }
 import com.worxbend.obsctl.protocol.tunnel.{AgentMessage, Limits, ObsStatus, RelayMessage, TunnelProtocol}
 import java.time.Duration
@@ -16,45 +18,104 @@ import wvlet.uni.log.LogSupport
 
 /** The agent's side of the control channel (SPEC 4.3): it probes OBS once, opens the channel, says `AgentHello`, and
   * keeps the `limits` of the relay's `Welcome`. It hands `OpenSession` and `CancelSession` to the sessions and carries
-  * their answers back on the channel the request came on. A frame it cannot read ends the channel.
+  * their answers back on the channel the request came on. A frame it cannot read ends the channel. After a channel
+  * that was up is lost, it dials again with capped backoff. The first dial does not retry: a relay that is down at
+  * start is `GatewayUnreachable`.
   */
-final class RelayControl(obs: ObsConnector, gateway: GatewayDialer, sessions: AgentSessions) extends LogSupport:
+final class RelayControl(
+  obs:      ObsConnector,
+  gateway:  GatewayDialer,
+  sessions: AgentSessions,
+  schedule: ReconnectSchedule,
+) extends LogSupport:
   import RelayControl.*
 
-  private val openChannel = AtomicReference[Option[GatewayLink]](None)
-  private val welcome     = AtomicReference[Option[Limits]](None)
-  private val beat        = AtomicReference[Option[Beat]](None)
+  private val openChannel                 = AtomicReference[Option[GatewayLink]](None)
+  private val welcome                     = AtomicReference[Option[Limits]](None)
+  private val beat                        = AtomicReference[Option[Beat]](None)
+  private val reconnect                   = AtomicReference[Option[Thread]](None)
+  private val stopping                    = AtomicBoolean(false)
+  private val gate                        = new Object
+  private var greeted                     = false
+  private var reported: Option[ObsStatus] = None
+  private var latest: Option[ObsStatus]   = None
+  private val monitor                     = ObsMonitor(obs = obs, schedule = schedule, report = noteObs)
 
   /** Returns what the probe saw of OBS, which `AgentHello` carries (rule 5). */
   def connect(): Either[GatewayUnreachable, ObsStatus] =
-    val status = obs.probe()
-    gateway.dial(route = TunnelProtocol.Routes.Control, headers = Map.empty, sink = ControlFrames).map { opened =>
-      openChannel.set(Some(opened))
-      opened.send(frame = hello(status = status).toJson)
+    dialOnce().map { status =>
+      monitor.start()
       status
     }
 
   /** The relay's limits, once it has answered `AgentHello` with `Welcome`. */
   def limits: Option[Limits] = welcome.get()
 
+  /** Stops sessions, the monitor and the reconnect loop, and closes the control channel. A second call does nothing. */
   def disconnect(): Unit =
-    stopBeat()
-    openChannel.getAndSet(None).foreach(_.close(code = GoingAwayCode, reason = GoingAwayReason))
+    if stopping.compareAndSet(false, true) then
+      stopBeat()
+      wake()
+      reconnect.getAndSet(None).foreach(_.interrupt())
+      sessions.stopAll()
+      dropChannel(reason = GoingAwayReason)
+      monitor.stop()
+
+  private def dialOnce(): Either[GatewayUnreachable, ObsStatus] =
+    val status = obs.probe()
+    gateway.dial(route = TunnelProtocol.Routes.Control, headers = Map.empty, sink = ControlFrames).map { opened =>
+      rememberHello(status = status, channel = opened)
+      opened.send(frame    = hello(status = status).toJson)
+      status
+    }
 
   private def hello(status: ObsStatus): AgentMessage =
     AgentMessage.AgentHello(protocolVersion = TunnelProtocol.Version, agentVersion = AgentRelease.Version, obs = status)
+
+  /** `AgentHello` already carried `status`, so a matching monitor report is not sent again. */
+  private def rememberHello(status: ObsStatus, channel: GatewayLink): Unit = gate.synchronized:
+    openChannel.set(Some(channel))
+    greeted  = false
+    reported = Some(status)
 
   private def handle(channel: GatewayLink, message: RelayMessage): Unit = message match
     case RelayMessage.Welcome(limits, _) =>
       welcome.set(Some(limits))
       info("the relay welcomed the agent; it is online")
+      gate.synchronized { greeted = true }
       startBeat(channel = channel, intervalMs = limits.pingIntervalMs)
+      flushStatus()
     case request: RelayMessage.OpenSession =>
-      sessions.open(request = request, reply = answer => channel.send(frame = answer.toJson))
+      sessions.open(request = request, reply = answer => sendBounded(channel = channel, frame = answer.toJson))
     case RelayMessage.CancelSession(sessionId) => sessions.cancel(sessionId = sessionId)
     case RelayMessage.HeartbeatAck             => beat.get().foreach(_.ack())
-    // Its pin set is applied by T3.6, shutdown by T2.4. Reconnecting after a lost relay is T2.4.
+    // Its pin set is applied by T3.6. The channel closing is what reconnects.
     case _: RelayMessage.TrustUpdate | _: RelayMessage.Shutdown => ()
+
+  private def noteObs(status: ObsStatus): Unit =
+    try
+      gate.synchronized { latest = Some(status) }
+      flushStatus()
+    catch case NonFatal(error) => warn(s"OBS status was not reported: ${error.getMessage}")
+
+  private def flushStatus(): Unit =
+    pendingStatus().foreach { case (channel, frame) => sendBounded(channel = channel, frame = frame) }
+
+  private def pendingStatus(): Option[(GatewayLink, String)] = gate.synchronized:
+    if !greeted then None
+    else
+      latest.filterNot(status => reported.contains(status)).flatMap { status =>
+        openChannel.get().map { channel =>
+          reported = Some(status)
+          (channel, AgentMessage.ObsStatusChanged(obs = status).toJson)
+        }
+      }
+
+  private def sendBounded(channel: GatewayLink, frame: String): Unit =
+    if OutboundBound.exceeds(queuedBytes = channel.queuedBytes, frame = frame) then
+      warn("the control channel queue is full; closing it")
+      channel.close(code = AgentCloseCode.GoingAway, reason = OutboundBound.FullReason)
+    else channel.send(frame = frame)
 
   // The close frame carries a fixed reason: a decoder's detail can exceed the 123 bytes a close reason may hold.
   private def refuse(channel: GatewayLink, detail: String): Unit =
@@ -70,12 +131,12 @@ final class RelayControl(obs: ObsConnector, gateway: GatewayDialer, sessions: Ag
     def receivedBinary(link: GatewayLink): Unit =
       refuse(channel = link, detail = "a binary frame; control messages are text")
 
-    // A channel that closes after a newer one opened leaves the newer one in place. Reconnecting is T2.4; until then
-    // the agent stays offline.
     def closed(link: GatewayLink, code: Int, reason: String): Unit =
       if openChannel.getAndUpdate(held => held.filterNot(_ == link)).contains(link) then
         stopBeat()
-        warn(s"the control channel closed with $code '$reason'; the agent is offline")
+        warn(s"the control channel closed with $code '$reason'")
+        if !stopping.get() then sessions.stopAll()
+        lostChannel()
       else info(s"a control channel the agent no longer uses closed with $code '$reason'")
 
   private def startBeat(channel: GatewayLink, intervalMs: Int): Unit =
@@ -84,7 +145,7 @@ final class RelayControl(obs: ObsConnector, gateway: GatewayDialer, sessions: Ag
     beat.set(Some(pulse))
     val _ = Thread.ofVirtual().start { () =>
       pulse.run(
-        send   = () => channel.send(frame = AgentMessage.Heartbeat.toJson),
+        send   = () => sendBounded(channel = channel, frame = AgentMessage.Heartbeat.toJson),
         onLost = () => lose(channel = channel, pulse = pulse),
       )
     }
@@ -95,7 +156,41 @@ final class RelayControl(obs: ObsConnector, gateway: GatewayDialer, sessions: Ag
       if openChannel.getAndUpdate(_.filterNot(_ == channel)).contains(channel) then
         warn("no heartbeat from the relay; the agent is offline")
         sessions.stopAll()
-        channel.close(code = GoingAwayCode, reason = LostRelayReason)
+        channel.close(code = AgentCloseCode.GoingAway, reason = LostRelayReason)
+        lostChannel()
+
+  /** One loop from the first loss until shutdown. A drop during a dial is waited on, not missed. */
+  private def lostChannel(): Unit =
+    wake()
+    if !stopping.get() then
+      val thread = Thread.ofVirtual().name("relay-reconnect").unstarted(() => reconnectLoop())
+      if reconnect.compareAndSet(None, Some(thread)) then thread.start()
+
+  private def reconnectLoop(): Unit =
+    try
+      while !stopping.get() do
+        if openChannel.get().isEmpty then recover()
+        if !stopping.get() then waitWhileOnline()
+    catch case _: InterruptedException | _: ReconnectSchedule.Stopped => ()
+
+  private def recover(): Unit =
+    ReconnectSchedule.attempts(schedule = schedule).run {
+      if stopping.get() then throw ReconnectSchedule.Stopped()
+      dialOnce() match
+        case Left(_)  => throw ReconnectSchedule.Lost()
+        case Right(_) =>
+          if stopping.get() then
+            dropChannel(reason = GoingAwayReason)
+            throw ReconnectSchedule.Stopped()
+    }
+
+  private def waitWhileOnline(): Unit = gate.synchronized:
+    while openChannel.get().isDefined && !stopping.get() do gate.wait()
+
+  private def wake(): Unit = gate.synchronized { gate.notifyAll() }
+
+  private def dropChannel(reason: String): Unit =
+    openChannel.getAndSet(None).foreach(_.close(code = AgentCloseCode.GoingAway, reason = reason))
 
   private def stopBeat(): Unit = beat.getAndSet(None).foreach(_.stop())
 
@@ -105,11 +200,10 @@ object RelayControl:
     */
   val RefusedCode: Int        = 1008
   val RefusedReason: String   = "protocol error"
-  val GoingAwayCode: Int      = 1001
   val GoingAwayReason: String = "agent stopping"
   val LostRelayReason: String = "no heartbeat from the relay"
 
-  /** Three intervals with no `HeartbeatAck` and the relay is lost (SPEC 4.3 rule 7). No reconnect: that is T2.4. */
+  /** Three intervals with no `HeartbeatAck` and the relay is lost (SPEC 4.3 rule 7). */
   val MissedHeartbeats: Int = 3
 
   /** Sends `Heartbeat` every interval. The first one waits an interval, so it sits inside the three-interval budget. */

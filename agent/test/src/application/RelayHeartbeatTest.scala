@@ -29,9 +29,10 @@ class RelayHeartbeatTest extends UniTest:
         case AgentMessage.Heartbeat =>
           relay.send(message = RelayMessage.HeartbeatAck)
           awaitData(relay    = relay, deadlineNanos = deadlineNanos)
-        case _: AgentMessage.SessionReady  => awaitData(relay = relay, deadlineNanos = deadlineNanos)
-        case _: AgentMessage.SessionFailed => throw AssertionError("the session failed to open")
-        case other                         => throw AssertionError(s"expected the data channel, got $other")
+        case _: AgentMessage.SessionReady     => awaitData(relay = relay, deadlineNanos = deadlineNanos)
+        case _: AgentMessage.ObsStatusChanged => awaitData(relay = relay, deadlineNanos = deadlineNanos)
+        case _: AgentMessage.SessionFailed    => throw AssertionError("the session failed to open")
+        case other                            => throw AssertionError(s"expected the data channel, got $other")
     else relay.nextDataChannel()
 
   private def failIfLate(elapsed: Long): Unit =

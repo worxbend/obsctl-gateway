@@ -33,6 +33,8 @@ final private[adapter] class ObsSocket[A](firstStep: String => HandshakeStep[A],
 
   def send(frame: String): Unit = context.get().foreach(_.send(frame))
 
+  def queuedBytes: Long = context.get().map(ClientQueue.queuedBytes).getOrElse(0L)
+
   def close(code: Int, reason: String): Unit =
     report(code = code, reason = reason)
     context.get().foreach(_.close(code, reason))

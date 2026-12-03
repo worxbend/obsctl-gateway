@@ -36,5 +36,8 @@ final class AgentSessions(obs: ObsConnector, gateway: GatewayDialer) extends Log
     catch
       case NonFatal(defect) =>
         error(s"session ${sessionId.text} failed to open", defect)
+        // Sampled before `stop`, which drops the phase. After `SessionReady` the relay already has the session, so a
+        // later defect just ends it.
+        val told = session.relayWasTold
         session.stop()
-        reply(AgentMessage.SessionFailed(sessionId = sessionId, reason = SessionFailure.Internal))
+        if !told then reply(AgentMessage.SessionFailed(sessionId = sessionId, reason = SessionFailure.Internal))
