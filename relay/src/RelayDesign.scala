@@ -8,6 +8,7 @@ import com.worxbend.obsctl.relay.application.{
   AgentControl,
   AgentSessions,
   ClientHandshakes,
+  ClientLockout,
   CurrentTrustRegistry,
   DescribeConfiguration,
 }
@@ -41,6 +42,7 @@ object RelayDesign:
       .bindSingleton[ControlRoute]
       .bindSingleton[AdmitData]
       .bindSingleton[DataRoute]
+      .bindSingleton[ClientLockout]
       .bindSingleton[ClientHandshakes]
       .bindImpl[OpenClients, ClientHandshakes]
       .bindImpl[SessionCapacity, ClientHandshakes]

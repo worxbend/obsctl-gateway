@@ -21,8 +21,12 @@ import scala.annotation.tailrec
   * response (SPEC 4.2 rule 7) and losing the agent closes those too. The same object hands out the slots, so a close
   * frees the one the filter reserved.
   */
-final class ClientHandshakes(configuration: RelayConfigSource, opener: SessionOpener, random: SecureRandom)
-    extends OpenClients
+final class ClientHandshakes(
+  configuration: RelayConfigSource,
+  opener:        SessionOpener,
+  random:        SecureRandom,
+  lockout:       ClientLockout,
+) extends OpenClients
     with SessionCapacity:
   private val open      = AtomicReference(Set.empty[ClientConnection])
   private val unadopted = AtomicReference(Set.empty[Permit])
@@ -57,7 +61,7 @@ final class ClientHandshakes(configuration: RelayConfigSource, opener: SessionOp
         password  = config.password,
         challenge = Challenge.random(random = random),
       ),
-      connection         = connection,
+      connection         = NotingClientClose(inner = connection, caller = caller),
       opener             = opener,
       caller             = caller,
       identifyTimeout    = config.limits.identifyTimeout,
@@ -115,3 +119,20 @@ final class ClientHandshakes(configuration: RelayConfigSource, opener: SessionOp
 
   private enum PermitPhase:
     case Unadopted, Pending, Identified, Released
+
+  /** Counts a close toward lockout, then closes the socket the filter tracked. `closeAll` uses that socket directly
+    * and never counts, which is right: it closes with 1012, not 4009.
+    */
+  final private class NotingClientClose(inner: ClientConnection, caller: String) extends ClientConnection:
+    def send(frame: String): Unit = inner.send(frame = frame)
+
+    def close(code: Int, reason: String): Unit =
+      lockout.record(
+        caller   = caller,
+        code     = code,
+        nowNanos = System.nanoTime(),
+        policy   = configuration.current.lockout,
+      )
+      inner.close(code = code, reason = reason)
+
+    def identified(): Unit = inner.identified()

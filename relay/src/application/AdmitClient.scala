@@ -6,7 +6,8 @@ import com.worxbend.obsctl.relay.domain.{AgentPresence, ClientRefusal, ObsVersio
 final case class AdmittedClient(versions: ObsVersions, permit: SessionPermit)
 
 /** Decides before the upgrade whether a client may open a WebSocket (SPEC 4.2 rule 2), and with which OBS versions its
-  * Hello goes out. A refusal does not take a slot. The lockout and the address allow-list (T2.5) join this decision.
+  * Hello goes out. A refusal does not take a slot. The allow-list and the lockout are decided in `ClientRoute` before
+  * this, so a blocked address never takes a slot and is not answered with 503.
   */
 final class AdmitClient(presence: AgentPresence, capacity: SessionCapacity):
   def apply(subprotocols: Seq[String]): Either[ClientRefusal, AdmittedClient] =

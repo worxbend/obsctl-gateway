@@ -1,7 +1,19 @@
 package com.worxbend.obsctl.relay.adapter
 
-import com.worxbend.obsctl.relay.application.{AdmitClient, AdmittedClient, ClientHandshakes, HandshakeSession}
-import com.worxbend.obsctl.relay.domain.{ClientConnection, ClientRefusal, SessionPermit}
+import com.worxbend.obsctl.relay.application.{
+  AdmitClient,
+  AdmittedClient,
+  ClientHandshakes,
+  ClientLockout,
+  HandshakeSession,
+}
+import com.worxbend.obsctl.relay.domain.{
+  AddressBlock,
+  ClientConnection,
+  ClientRefusal,
+  RelayConfigSource,
+  SessionPermit,
+}
 import java.util.concurrent.atomic.AtomicReference
 import scala.util.control.NonFatal
 import wvlet.uni.http.{
@@ -19,16 +31,34 @@ import wvlet.uni.rx.Rx
 /** `/` on the plain listener: refuses before the upgrade what cannot be served, then runs the OBS handshake with the
   * client. The relay never sends `Sec-WebSocket-Protocol` (F2, F18); Uni does not echo one.
   */
-final class ClientRoute(admit: AdmitClient, handshakes: ClientHandshakes) extends LogSupport:
+final class ClientRoute(
+  admit:         AdmitClient,
+  handshakes:    ClientHandshakes,
+  configuration: RelayConfigSource,
+  lockout:       ClientLockout,
+) extends LogSupport:
   /** Runs before the upgrade, so a refused client never sees a WebSocket close it would take for a wrong password (F5).
+    * Address checks come before the session checks (SPEC 4.2 rule 2): a blocked address is not a 503.
     */
   val filter: RxHttpFilter = RxHttpFilter { (request, next) =>
-    admit(subprotocols = ClientRoute.subprotocols(request = request)) match
-      case Right(admitted) => next.handle(request.withAttribute(ClientRoute.Admitted, admitted))
-      case Left(refusal)   =>
-        warn(s"refused a client upgrade from ${CallerAddress.of(request = request)}: ${refusal.message}")
-        Rx.single(Response(ClientRoute.statusOf(refusal = refusal)))
+    val caller = CallerAddress.of(request = request)
+    addressRefusal(caller = caller) match
+      case Some(refusal) => refuse(caller = caller, refusal = refusal)
+      case None          =>
+        admit(subprotocols = ClientRoute.subprotocols(request = request)) match
+          case Right(admitted) => next.handle(request.withAttribute(ClientRoute.Admitted, admitted))
+          case Left(refusal)   => refuse(caller = caller, refusal = refusal)
   }
+
+  private def addressRefusal(caller: String): Option[ClientRefusal] =
+    val allowed = configuration.current.allowedAddresses
+    if !AddressBlock.allows(caller = caller, blocks = allowed) then Some(ClientRefusal.AddressNotAllowed)
+    else if lockout.isLocked(caller = caller, nowNanos = System.nanoTime()) then Some(ClientRefusal.AddressLockedOut)
+    else None
+
+  private def refuse(caller: String, refusal: ClientRefusal): Rx[Response] =
+    warn(s"refused a client upgrade from $caller: ${refusal.message}")
+    Rx.single(Response(ClientRoute.statusOf(refusal = refusal)))
 
   val handler: Request => WebSocketHandler = _ => ClientSocket(handshakes = handshakes)
 
@@ -43,7 +73,9 @@ object ClientRoute:
     request.headerValues(SubprotocolHeader).flatMap(_.split(',')).map(_.trim).filter(_.nonEmpty)
 
   private def statusOf(refusal: ClientRefusal): HttpStatus = refusal match
-    case ClientRefusal.MsgPackRequested => HttpStatus.BadRequest_400
+    case ClientRefusal.AddressNotAllowed => HttpStatus.Forbidden_403
+    case ClientRefusal.AddressLockedOut  => HttpStatus.TooManyRequests_429
+    case ClientRefusal.MsgPackRequested  => HttpStatus.BadRequest_400
     case ClientRefusal.AgentOffline | ClientRefusal.ObsUnreachable | ClientRefusal.SessionLimit |
         ClientRefusal.PendingHandshakes =>
       HttpStatus.ServiceUnavailable_503

@@ -8,6 +8,15 @@ import java.net.InetAddress
 final case class AddressBlock private (network: InetAddress, prefixLength: Int):
   def text: String = s"${network.getHostAddress}/$prefixLength"
 
+  /** Same address family, and equal in the network bits. A shorter address is another family, not a narrower block. */
+  def admits(address: InetAddress): Boolean =
+    val presented = address.getAddress
+    val base      = network.getAddress
+    presented.length == base.length &&
+    (BigInt(1, presented) >> hostBits) == (BigInt(1, base) >> hostBits)
+
+  private def hostBits: Int = AddressBlock.bitCount(block = this) - prefixLength
+
 object AddressBlock:
   private val Notation = "([^/]+)/([0-9]{1,3})".r
 
@@ -18,6 +27,10 @@ object AddressBlock:
         .map(network => AddressBlock(network = network, prefixLength = prefix.toInt))
         .filter(block => fits(block = block) && hasNoHostBits(block = block))
     case _ => None
+
+  /** An empty list allows every caller, including one keyed as `direct` because the address header was absent. */
+  def allows(caller: String, blocks: Seq[AddressBlock]): Boolean =
+    blocks.isEmpty || literal(caller).exists(address => blocks.exists(_.admits(address = address)))
 
   private def literal(address: String): Option[InetAddress] =
     try Some(InetAddress.ofLiteral(address))
