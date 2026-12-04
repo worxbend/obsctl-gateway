@@ -365,7 +365,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `kernel/`.
   - Accept: the fingerprint of a test certificate equals `openssl x509 -fingerprint -sha256` after normalisation. A TLS handshake with a local test server succeeds with a pinned certificate and fails with another. A pin added to the supplier after the first handshake is honoured, and a pin removed from it is refused on the next connection even when the server resumes TLS sessions (R6). A wrong identity password is a typed error. No key material can be printed.
   - Verify: `./mill kernel.test`.
-- [ ] **T3.3 Relay: TLS door for clients and the plain-door switch** (M)
+- [x] **T3.3 Relay: TLS door for clients and the plain-door switch** (M)
   - Do: the client route on the TLS-side listener, which requires a fingerprint listed under `clients` and then the password handshake; `listen.plain.enabled`.
   - Read: SPEC 4.2 rules 1–2, 4.4, 5 (Client certificates, Fingerprint header).
   - Depends: T2.6.
