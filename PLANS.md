@@ -339,7 +339,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `relay/`.
   - Accept: a termination signal closes every session with 1012 within the timeout. `/healthz` answers 200 without a fingerprint while every enabled listener is up.
   - Verify: `./mill relay.test`.
-- [ ] **T2.7 Load harness** (M)
+- [x] **T2.7 Load harness** (M)
   - Do: a harness with N simulated clients and a fake OBS emitting meter events, measuring added latency, handshake times and memory; usable against `LocalStack` or a given address.
   - Read: S5, S6, R3, R5.
   - Depends: T2.4, T2.6.
