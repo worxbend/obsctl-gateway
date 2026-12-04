@@ -332,7 +332,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `relay/`.
   - Accept: S7. An address outside a non-empty allow-list gets 403 before the upgrade, and so does a caller without the address header. Neither lockout nor the allow-list touches the agent routes.
   - Verify: `./mill relay.test`.
-- [ ] **T2.6 Drain and health** (S)
+- [x] **T2.6 Drain and health** (S)
   - Do: on shutdown, send `Shutdown`, close sessions with 1012 and stop within `shutdown_timeout_ms`; `GET /healthz`.
   - Read: SPEC 4.2 rule 8, 4.3, 4.4 (Health), 4.5.
   - Depends: T2.5.
