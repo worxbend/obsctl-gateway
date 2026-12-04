@@ -372,7 +372,8 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `relay/`.
   - Accept: a registered fingerprint with the right password gets a session. A missing or unregistered fingerprint gets 403. The agent's fingerprint cannot open a client session. With the plain door off its listener is closed while the TLS door works (S11, without the edge).
   - Verify: `./mill relay.test`.
-- [ ] **T3.4 Relay: live reload** (M)
+- [!] **T3.4 Relay: live reload** (M)
+  - Blocked: two reviews without a clean verdict. The second review's Required finding is `AgentControl.opened`: an `onOpen` that runs after `slot.replace` and before the trust check replaces the held channel and closes the live one with 1000, so `revokeAgent` does not run and data channels and client sessions stay open. Branch `t3.4-live-reload` at `c0b12f8` is not on `main`. A third round needs the owner.
   - Do: compare a content hash of `relay.yml` and the password file every second; validate; swap the snapshot; apply rule 8 of SPEC 4.2 for removed certificates and for switching the plain door off; send `TrustUpdate` when `gateway_certificates` changes and log each `TrustAck` as `trust_ack pins=<list>`.
   - Read: SPEC 4.2 rule 8, 4.3 (TrustUpdate, TrustAck), 4.5 (Live reload, Password file), 4.6, 4.7 (Configuration).
   - Depends: T3.3.
