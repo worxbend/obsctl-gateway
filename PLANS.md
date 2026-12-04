@@ -379,7 +379,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `relay/`.
   - Accept: S12 without the edge. Removing the agent's fingerprint closes its channels with 1008 and client sessions with 1012 within 5 s. Switching the plain door off closes its sessions with 1012. A new password file applies to new connections and leaves open sessions alone. A changed restart-only key is logged as needing a restart.
   - Verify: `./mill relay.test`.
-- [ ] **T3.5 Relay: certificate commands** (M)
+- [x] **T3.5 Relay: certificate commands** (M)
   - Do: `fingerprint`, `cert list`, `cert add`, `cert remove`, writing through a temporary file and a rename.
   - Read: SPEC 4.5 (Commands, Live reload), 4.6, the T0.5 note (h).
   - Depends: T3.4, T3.2.
