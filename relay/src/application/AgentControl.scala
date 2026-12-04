@@ -1,5 +1,6 @@
 package com.worxbend.obsctl.relay.application
 
+import com.worxbend.obsctl.kernel.CertificateFingerprint
 import com.worxbend.obsctl.protocol.tunnel.{
   AgentMessage,
   Limits,
@@ -11,6 +12,7 @@ import com.worxbend.obsctl.protocol.tunnel.{
 import com.worxbend.obsctl.relay.domain.{
   AgentPresence,
   AgentStatus,
+  CallerRole,
   ControlChannel,
   ControlEvents,
   OpenClients,
@@ -31,18 +33,31 @@ final class AgentControl(configuration: RelayConfigSource, events: ControlEvents
     with LogSupport:
   import AgentControl.*
 
-  private val held = AtomicReference[Option[HeldChannel]](None)
+  private val held                    = AtomicReference[Option[HeldChannel]](None)
+  private val PolicyViolation         = 1008
+  private val AgentCertificateRemoved = "the agent certificate was removed"
 
   def status: AgentStatus =
     held.get().flatMap(_.obs).fold(AgentStatus.Offline)(obs => AgentStatus.Online(obs = obs))
 
   def opened(channel: ControlChannel): Unit =
-    held.getAndSet(Some(HeldChannel(channel = channel, obs = None, pulse = None))).foreach { previous =>
-      previous.pulse.foreach(_.stop())
-      info("a new control channel replaces the open one")
-      events.lost(channel         = previous.channel)
-      previous.channel.close(code = ReplacedCode, reason = ReplacedReason)
-    }
+    opened(channel = channel, fingerprint = None)
+
+  /** `fingerprint` is the one the route admitted. Absent for a channel a test opened directly. One that is already
+    * untrusted closes with 1008 and does not replace `held`: the revocation pass still has to see that channel.
+    */
+  def opened(channel: ControlChannel, fingerprint: Option[CertificateFingerprint]): Unit =
+    fingerprint match
+      case Some(presented) if !isTrustedAgent(fingerprint = presented) =>
+        channel.close(code = PolicyViolation, reason = AgentCertificateRemoved)
+      case Some(_) | None =>
+        val next = HeldChannel(channel = channel, obs = None, pulse = None, fingerprint = fingerprint)
+        held.getAndSet(Some(next)).foreach { previous =>
+          previous.pulse.foreach(_.stop())
+          info("a new control channel replaces the open one")
+          events.lost(channel         = previous.channel)
+          previous.channel.close(code = ReplacedCode, reason = ReplacedReason)
+        }
 
   def received(channel: ControlChannel, text: String): Unit =
     AgentMessage.fromJson(text = text) match
@@ -55,6 +70,26 @@ final class AgentControl(configuration: RelayConfigSource, events: ControlEvents
 
   def closed(channel: ControlChannel): Unit =
     if drop(channel = channel) then info("the agent's control channel closed; the agent is offline")
+
+  private def isTrustedAgent(fingerprint: CertificateFingerprint): Boolean =
+    configuration.current.trust.roleOf(fingerprint = fingerprint).contains(CallerRole.Agent)
+
+  /** True when the held channel presented one of `fingerprints`. A channel opened without one never matches. */
+  def presentedFingerprintIsIn(fingerprints: Set[CertificateFingerprint]): Boolean =
+    held.get().exists(_.fingerprint.exists(fingerprints.contains))
+
+  /** Closes the held channel and does not close client sessions: the caller already closed them with its own code. */
+  def disconnectHeld(code: Int, reason: String): Unit =
+    held.get().foreach { current =>
+      if detach(channel = current.channel) then current.channel.close(code = code, reason = reason)
+    }
+
+  /** A frame before AgentHello is refused, so a channel that has not been greeted is left alone. */
+  def sendTrustUpdate(certificates: Set[CertificateFingerprint]): Unit =
+    held.get() match
+      case Some(current) if current.obs.isDefined =>
+        current.channel.send(message = RelayMessage.TrustUpdate(gatewayCertificates = certificates))
+      case _ => ()
 
   /** A ping-armed read ignores a TCP half-close until its socket timeout, so the agent needs a close frame first.
     * `Shutdown` goes out before that close. No open channel means there is nothing to tell, and the sessions still
@@ -88,8 +123,8 @@ final class AgentControl(configuration: RelayConfigSource, events: ControlEvents
         events.sessionFailed(sessionId = sessionId, reason = reason)
       case (Standing.Greeted, AgentMessage.SessionEnded(sessionId, code, reason)) =>
         events.sessionEnded(sessionId = sessionId, code = code, reason = reason)
-      case (Standing.Greeted, AgentMessage.Heartbeat)   => acknowledge(channel = channel)
-      case (Standing.Greeted, AgentMessage.TrustAck(_)) => ()
+      case (Standing.Greeted, AgentMessage.Heartbeat)      => acknowledge(channel = channel)
+      case (Standing.Greeted, AgentMessage.TrustAck(pins)) => logTrustAck(pins = pins)
 
   private def greet(channel: ControlChannel, hello: AgentMessage.AgentHello): Unit =
     if hello.protocolVersion != TunnelProtocol.Version then
@@ -119,6 +154,10 @@ final class AgentControl(configuration: RelayConfigSource, events: ControlEvents
     warn(s"closing the agent's control channel: $detail")
     drop(channel = channel): Unit
     channel.close(code = ProtocolErrorCode, reason = ProtocolErrorReason)
+
+  /** SPEC 4.6: the rotation script waits for this one line. Pins only, never a secret. */
+  private def logTrustAck(pins: Set[CertificateFingerprint]): Unit =
+    info(s"trust_ack pins=${pins.map(_.canonical).toSeq.sorted.mkString(",")}")
 
   private def acknowledge(channel: ControlChannel): Unit = held.get() match
     case Some(current) if current.channel == channel =>
@@ -186,7 +225,12 @@ object AgentControl:
   /** Three intervals with no `Heartbeat` and the agent is lost (SPEC 4.3 rule 7). */
   val MissedHeartbeats: Int = 3
 
-  final private case class HeldChannel(channel: ControlChannel, obs: Option[ObsStatus], pulse: Option[Pulse])
+  final private case class HeldChannel(
+    channel:     ControlChannel,
+    obs:         Option[ObsStatus],
+    pulse:       Option[Pulse],
+    fingerprint: Option[CertificateFingerprint],
+  )
 
   /** Wakes at the silence deadline and looks again, so a `Heartbeat` during the sleep is not missed. */
   final private class Pulse(intervalNanos: Long):

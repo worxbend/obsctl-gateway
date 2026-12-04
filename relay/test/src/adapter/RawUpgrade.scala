@@ -94,6 +94,11 @@ final class RawClient(socket: Socket, in: DataInputStream, val status: Int, val 
     if opcode != RawClient.OpText then throw AssertionError(s"expected a text frame, got opcode $opcode")
     String(payload, UTF_8)
 
+  /** The close frame the relay sends next. `timeoutMillis` starts now, not when the socket connected. */
+  def awaitCloseWithin(timeoutMillis: Int): Closed =
+    socket.setSoTimeout(timeoutMillis)
+    awaitClose()
+
   /** The close frame the relay sends next, skipping text frames. */
   def awaitClose(): Closed =
     Iterator

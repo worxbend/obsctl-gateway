@@ -206,6 +206,17 @@ class AgentSessionsTest extends UniTest:
     late.nextHeard() shouldBe "close 1000 the session was cancelled"
   }
 
+  test("a claimed data channel closes with 1008 when the agent certificate was removed before it attached") {
+    val opened = openOne()
+    opened.sessions.claim(sessionId = opened.sessionId) shouldBe true
+    opened.sessions.closeDataChannels(code = 1008, reason              = "the agent certificate was removed")
+    val late                 = FakeData()
+    val started              = System.nanoTime()
+    opened.sessions.attach(sessionId       = opened.sessionId, channel = late)
+    (System.nanoTime() - started < 5_000_000_000L) shouldBe true
+    late.nextHeard() shouldBe "close 1008 the agent certificate was removed"
+  }
+
   test("a paired session passes frames both ways unchanged and ignores a late failure") {
     val opened = openOne()
     val data   = pair(opened = opened)

@@ -20,6 +20,12 @@ final class ScriptedAgent private (
   def nextMessage(): RelayMessage =
     RelayMessage.fromJson(text = recorder.nextText()).fold(error => throw AssertionError(error.message), identity)
 
+  /** The next control message, or none when `timeoutMillis` passes with the queue empty. */
+  def pollMessage(timeoutMillis: Long): Option[RelayMessage] =
+    recorder.pollText(timeoutMillis = timeoutMillis).map { text =>
+      RelayMessage.fromJson(text = text).fold(error => throw AssertionError(error.message), identity)
+    }
+
   /** The next `OpenSession`; any other message first fails the test. */
   def nextOpenSession(): RelayMessage.OpenSession = nextMessage() match
     case open: RelayMessage.OpenSession => open
@@ -35,6 +41,8 @@ final class ScriptedAgent private (
     ScriptedData(socket = Http.webSocketClient.connect(request, recorder).await, recorder = recorder)
 
   def awaitClose(): Closed = recorder.awaitClose()
+
+  def awaitClose(timeoutMillis: Long): Closed = recorder.awaitClose(timeoutMillis = timeoutMillis)
 
   def close(): Unit = socket.close()
 
@@ -65,7 +73,12 @@ object ScriptedAgent:
     def nextText(): String =
       Option(texts.poll(TimeoutMillis, TimeUnit.MILLISECONDS)).getOrElse(throw AssertionError("no text frame came"))
 
-    def awaitClose(): Closed = closed.get(TimeoutMillis, TimeUnit.MILLISECONDS)
+    def pollText(timeoutMillis: Long): Option[String] =
+      Option(texts.poll(timeoutMillis, TimeUnit.MILLISECONDS))
+
+    def awaitClose(): Closed = awaitClose(timeoutMillis = TimeoutMillis)
+
+    def awaitClose(timeoutMillis: Long): Closed = closed.get(timeoutMillis, TimeUnit.MILLISECONDS)
 
 /** The agent's end of one data channel: raw OBS frames of one session. */
 final class ScriptedData private[adapter] (socket: WebSocketContext, recorder: ScriptedAgent.Recorder):
@@ -74,6 +87,8 @@ final class ScriptedData private[adapter] (socket: WebSocketContext, recorder: S
   def nextText(): String = recorder.nextText()
 
   def awaitClose(): Closed = recorder.awaitClose()
+
+  def awaitClose(timeoutMillis: Long): Closed = recorder.awaitClose(timeoutMillis = timeoutMillis)
 
   def sendBinary(bytes: Array[Byte]): Unit = socket.send(bytes)
 

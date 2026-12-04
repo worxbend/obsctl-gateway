@@ -1,9 +1,12 @@
 package com.worxbend.obsctl.relay.application
 
-import com.worxbend.obsctl.protocol.obs.Challenge
+import com.worxbend.obsctl.kernel.CertificateFingerprint
+import com.worxbend.obsctl.protocol.obs.{Challenge, ObsCloseCode}
 import com.worxbend.obsctl.relay.domain.{
+  CallerRole,
   ClientConnection,
   ClientHandshake,
+  ClientOrigin,
   ClientRefusal,
   ObsVersions,
   OpenClients,
@@ -28,7 +31,7 @@ final class ClientHandshakes(
   lockout:       ClientLockout,
 ) extends OpenClients
     with SessionCapacity:
-  private val open      = AtomicReference(Set.empty[ClientConnection])
+  private val open      = AtomicReference(Set.empty[OpenSocket])
   private val unadopted = AtomicReference(Set.empty[Permit])
   private val sessions  = AtomicInteger(0)
   private val pending   = AtomicInteger(0)
@@ -52,31 +55,70 @@ final class ClientHandshakes(
       if permit.past(nowNanos = now) then permit.expire()
     }
 
-  def begin(versions: ObsVersions, connection: ClientConnection, caller: String): HandshakeSession =
-    track(connection = connection)
-    val config = configuration.current
-    HandshakeSession.begin(
-      start = ClientHandshake.start(
-        versions  = versions,
-        password  = config.password,
-        challenge = Challenge.random(random = random),
-      ),
-      connection         = NotingClientClose(inner = connection, caller = caller),
-      opener             = opener,
-      caller             = caller,
-      identifyTimeout    = config.limits.identifyTimeout,
-      outboundLimitBytes = config.limits.maxMessageBytes,
-    )
+  def begin(
+    versions:   ObsVersions,
+    connection: ClientConnection,
+    caller:     String,
+    origin:     ClientOrigin,
+  ): HandshakeSession =
+    track(socket = OpenSocket(connection = connection, origin = origin))
+    // The revocation pass already ran, and the watcher stores the file hash, so a socket admitted before that pass
+    // is closed here or not at all.
+    origin match
+      case ClientOrigin.Tls(fingerprint) if !isTrustedClient(fingerprint = fingerprint) =>
+        closeCertificate(
+          fingerprint = fingerprint,
+          code        = ObsCloseCode.SessionInvalidated.code,
+          reason      = "certificate removed",
+        )
+        HandshakeSession.closed(connection = connection, opener = opener, caller = caller)
+      case ClientOrigin.Plain | ClientOrigin.Tls(_) =>
+        val config = configuration.current
+        HandshakeSession.begin(
+          start = ClientHandshake.start(
+            versions  = versions,
+            password  = config.password,
+            challenge = Challenge.random(random = random),
+          ),
+          connection         = NotingClientClose(inner = connection, caller = caller),
+          opener             = opener,
+          caller             = caller,
+          identifyTimeout    = config.limits.identifyTimeout,
+          outboundLimitBytes = config.limits.maxMessageBytes,
+        )
+
+  private def isTrustedClient(fingerprint: CertificateFingerprint): Boolean =
+    configuration.current.trust.roleOf(fingerprint = fingerprint) match
+      case Some(CallerRole.Client(_))    => true
+      case Some(CallerRole.Agent) | None => false
 
   /** The socket closed on its own; `closeAll` no longer needs it. */
   def forget(connection: ClientConnection): Unit =
-    open.updateAndGet(_ - connection): Unit
+    open.updateAndGet(_.filterNot(_.connection == connection)): Unit
 
   def closeAll(code: Int, reason: String): Unit =
-    open.getAndSet(Set.empty).foreach(_.close(code = code, reason = reason))
+    open.getAndSet(Set.empty).foreach(_.connection.close(code = code, reason = reason))
 
-  private def track(connection: ClientConnection): Unit =
-    open.updateAndGet(_ + connection): Unit
+  def closePlainDoor(code: Int, reason: String): Unit =
+    closeMatching(code = code, reason = reason)(_ == ClientOrigin.Plain)
+
+  def closeCertificate(fingerprint: CertificateFingerprint, code: Int, reason: String): Unit =
+    closeMatching(code = code, reason = reason) {
+      case ClientOrigin.Tls(held) => held == fingerprint
+      case ClientOrigin.Plain     => false
+    }
+
+  private def closeMatching(code: Int, reason: String)(matches: ClientOrigin => Boolean): Unit =
+    take(matches = matches).foreach(_.connection.close(code = code, reason = reason))
+
+  @tailrec
+  private def take(matches: ClientOrigin => Boolean): Set[OpenSocket] =
+    val current         = open.get()
+    val (gone, staying) = current.partition(socket => matches(socket.origin))
+    if open.compareAndSet(current, staying) then gone else take(matches = matches)
+
+  private def track(socket: OpenSocket): Unit =
+    open.updateAndGet(_ + socket): Unit
 
   /** One slot, or none. A failed compare retries; a full counter does not. */
   @tailrec
@@ -116,6 +158,8 @@ final class ClientHandshakes(
 
     private def drop(): Unit =
       unadopted.updateAndGet(_ - this): Unit
+
+  final private case class OpenSocket(connection: ClientConnection, origin: ClientOrigin)
 
   private enum PermitPhase:
     case Unadopted, Pending, Identified, Released

@@ -1,5 +1,6 @@
 package com.worxbend.obsctl.relay.adapter
 
+import com.worxbend.obsctl.kernel.CertificateFingerprint
 import com.worxbend.obsctl.relay.application.{
   AdmitClient,
   AdmittedClient,
@@ -10,6 +11,7 @@ import com.worxbend.obsctl.relay.application.{
 import com.worxbend.obsctl.relay.domain.{
   AddressBlock,
   ClientConnection,
+  ClientOrigin,
   ClientRefusal,
   RelayConfigSource,
   SessionPermit,
@@ -68,6 +70,10 @@ object ClientRoute:
   /** What the filter admitted, so Hello uses those versions and the close frees that slot. */
   private[adapter] val Admitted: RequestAttribute[AdmittedClient] = RequestAttribute("obsctl.admitted")
 
+  /** The fingerprint the TLS filter admitted. Absent on the plain door. */
+  private[adapter] val TlsCertificate: RequestAttribute[CertificateFingerprint] =
+    RequestAttribute("obsctl.tls-client")
+
   /** The header may repeat, and each value may list several names separated by commas. */
   private def subprotocols(request: Request): Seq[String] =
     request.headerValues(SubprotocolHeader).flatMap(_.split(',')).map(_.trim).filter(_.nonEmpty)
@@ -97,6 +103,9 @@ final private class ClientSocket(handshakes: ClientHandshakes) extends WebSocket
         versions   = admitted.versions,
         connection = socket,
         caller     = CallerAddress.of(request = ctx.request),
+        origin     = ctx.request
+          .attribute(ClientRoute.TlsCertificate)
+          .fold(ClientOrigin.Plain)(fingerprint => ClientOrigin.Tls(fingerprint = fingerprint)),
       )
       session.set(Some(started))
     catch

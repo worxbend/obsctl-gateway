@@ -14,7 +14,11 @@ final class TlsClientRoute(admit: AdmitTlsClient, clientRoute: ClientRoute) exte
   /** Runs before the upgrade, so a refused caller never sees a WebSocket (SPEC 4.2 rule 2). */
   val filter: RxHttpFilter = RxHttpFilter { (request, next) =>
     admit(certificateHeader = request.headerValues(TunnelProtocol.Headers.ClientCert)) match
-      case Right(_)      => clientRoute.filter.apply(request = request, next = next)
+      case Right(fingerprint) =>
+        clientRoute.filter.apply(
+          request = request.withAttribute(ClientRoute.TlsCertificate, fingerprint),
+          next    = next,
+        )
       case Left(refusal) =>
         warn(s"refused a TLS client upgrade from ${CallerAddress.of(request = request)}: ${refusal.message}")
         Rx.single(Response(TlsClientRoute.statusOf(refusal = refusal)))

@@ -1,5 +1,6 @@
 package com.worxbend.obsctl.relay.application
 
+import com.worxbend.obsctl.kernel.CertificateFingerprint
 import com.worxbend.obsctl.protocol.tunnel.{
   AgentMessage,
   Limits,
@@ -9,11 +10,14 @@ import com.worxbend.obsctl.protocol.tunnel.{
   SessionId,
   TunnelProtocol,
 }
-import com.worxbend.obsctl.relay.RelayConfigFixture.{fingerprint, load, ExampleYaml, GatewayText}
+import com.worxbend.obsctl.relay.RelayConfigFixture.{digest, fingerprint, load, ExampleYaml, GatewayText}
 import com.worxbend.obsctl.relay.adapter.FixedRelayConfigSource
 import com.worxbend.obsctl.relay.domain.{AgentStatus, ControlChannel, ControlEvents, OpenClients}
 import java.security.SecureRandom
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.logging.{Handler, Level, Logger, LogRecord}
 import scala.collection.mutable.ArrayBuffer
+import scala.jdk.CollectionConverters.*
 import wvlet.uni.test.*
 
 class AgentControlTest extends UniTest:
@@ -51,6 +55,10 @@ class AgentControlTest extends UniTest:
 
     def closeAll(code: Int, reason: String): Unit = closes += Closed(code = code, reason = reason)
 
+    def closePlainDoor(code: Int, reason: String): Unit = ()
+
+    def closeCertificate(fingerprint: CertificateFingerprint, code: Int, reason: String): Unit = ()
+
   private def named(event: String, channel: ControlChannel): String = s"$event ${System.identityHashCode(channel)}"
 
   private val sessionId = SessionId.generate(random = SecureRandom())
@@ -77,6 +85,20 @@ class AgentControlTest extends UniTest:
     newControl(events = events, clients = RecordingClients())
 
   private def newControl(): AgentControl = newControl(events = FakeEvents())
+
+  private def logged(body: => Unit): Vector[String] =
+    val records = ConcurrentLinkedQueue[String]()
+    val handler = new Handler:
+      setLevel(Level.ALL)
+      override def publish(record: LogRecord): Unit = records.add(record.getMessage): Unit
+      override def flush(): Unit                    = ()
+      override def close(): Unit                    = ()
+    val root = Logger.getLogger("")
+    root.addHandler(handler)
+    try
+      body
+      records.asScala.toVector
+    finally root.removeHandler(handler)
 
   private def hello(obs: ObsStatus): String =
     AgentMessage.AgentHello(protocolVersion = TunnelProtocol.Version, agentVersion = "0.1.0", obs = obs).toJson
@@ -264,12 +286,21 @@ class AgentControlTest extends UniTest:
       Seq(Closed(code = AgentControl.ServiceRestart, reason = AgentControl.ControlLostReason))
   }
 
-  test("TrustAck is accepted without effect until its task") {
+  test("TrustAck is logged as trust_ack pins and does not answer or close") {
     val control   = newControl()
     val channel   = FakeChannel()
+    val first     = fingerprint(GatewayText)
+    val second    = fingerprint(digest(start = "aa11"))
+    val pins      = Seq(first, second).map(_.canonical).sorted.mkString(",")
     control.opened(channel   = channel)
     control.received(channel = channel, text = hello(obs = obsUp))
-    control.received(channel = channel, text = AgentMessage.TrustAck(gatewayCertificates = Set.empty).toJson)
+    val lines     = logged {
+      control.received(
+        channel = channel,
+        text    = AgentMessage.TrustAck(gatewayCertificates = Set(second, first)).toJson,
+      )
+    }
+    lines.exists(_ == s"trust_ack pins=$pins") shouldBe true
     channel.sent.length shouldBe 1
     channel.closes shouldBe empty
     control.status shouldBe AgentStatus.Online(obs = obsUp)
@@ -302,7 +333,9 @@ class AgentControlTest extends UniTest:
   test("release sends Shutdown before it closes the control channel, then closes sessions with 1012") {
     val trace   = ArrayBuffer.empty[String]
     val clients = new OpenClients:
-      def closeAll(code: Int, reason: String): Unit = trace += s"clients $code $reason"
+      def closeAll(code:       Int, reason: String): Unit = trace += s"clients $code $reason"
+      def closePlainDoor(code: Int, reason: String): Unit = ()
+      def closeCertificate(fingerprint: CertificateFingerprint, code: Int, reason: String): Unit = ()
     val control = newControl(events = FakeEvents(), clients = clients)
     val channel = new ControlChannel:
       def send(message: RelayMessage): Unit =

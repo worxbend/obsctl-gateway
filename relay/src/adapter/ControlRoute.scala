@@ -1,9 +1,18 @@
 package com.worxbend.obsctl.relay.adapter
 
+import com.worxbend.obsctl.kernel.CertificateFingerprint
 import com.worxbend.obsctl.protocol.tunnel.{RelayMessage, TunnelProtocol}
 import com.worxbend.obsctl.relay.application.{AdmitAgent, AgentControl}
 import com.worxbend.obsctl.relay.domain.ControlChannel
-import wvlet.uni.http.{HttpStatus, Request, Response, RxHttpFilter, WebSocketContext, WebSocketHandler}
+import wvlet.uni.http.{
+  HttpStatus,
+  Request,
+  RequestAttribute,
+  Response,
+  RxHttpFilter,
+  WebSocketContext,
+  WebSocketHandler,
+}
 import wvlet.uni.log.LogSupport
 import wvlet.uni.rx.Rx
 
@@ -14,16 +23,25 @@ final class ControlRoute(admit: AdmitAgent, control: AgentControl) extends LogSu
   /** Runs before the upgrade, so a refused caller never gets a WebSocket (SPEC 4.2 rule 2). */
   val filter: RxHttpFilter = RxHttpFilter { (request, next) =>
     admit(certificateHeader = request.headerValues(TunnelProtocol.Headers.ClientCert)) match
-      case Right(_)      => next.handle(request)
-      case Left(refusal) =>
+      case Right(fingerprint) => next.handle(request.withAttribute(ControlRoute.AgentCertificate, fingerprint))
+      case Left(refusal)      =>
         warn(s"refused the control route to ${CallerAddress.of(request = request)}: ${refusal.message}")
         Rx.single(Response(HttpStatus.Forbidden_403))
   }
 
   val handler: Request => WebSocketHandler = _ => ControlSocket(control = control)
 
+object ControlRoute:
+  /** The fingerprint the filter admitted, so a reload can close this channel when that certificate is removed. */
+  private[adapter] val AgentCertificate: RequestAttribute[CertificateFingerprint] =
+    RequestAttribute("obsctl.agent-fingerprint")
+
 final private class ControlSocket(control: AgentControl) extends WebSocketHandler:
-  override def onOpen(ctx: WebSocketContext): Unit = control.opened(channel = SocketControlChannel(socket = ctx))
+  override def onOpen(ctx: WebSocketContext): Unit =
+    control.opened(
+      channel     = SocketControlChannel(socket = ctx),
+      fingerprint = ctx.request.attribute(ControlRoute.AgentCertificate),
+    )
 
   override def onTextMessage(ctx: WebSocketContext, message: String): Unit =
     control.received(channel = SocketControlChannel(socket = ctx), text = message)

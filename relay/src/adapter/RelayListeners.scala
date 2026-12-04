@@ -2,8 +2,9 @@ package com.worxbend.obsctl.relay.adapter
 
 import com.worxbend.obsctl.protocol.tunnel.TunnelProtocol
 import com.worxbend.obsctl.relay.application.AgentControl
-import com.worxbend.obsctl.relay.domain.{RelayConfig, RelayConfigSource}
+import com.worxbend.obsctl.relay.domain.{PlainDoor, RelayConfig, RelayConfigSource}
 import java.util.concurrent.atomic.AtomicReference
+import scala.annotation.tailrec
 import scala.util.control.NonFatal
 import wvlet.uni.http.{Http, HttpMethod, HttpServer, HttpServerConfig, HttpStatus, Request, Response}
 import wvlet.uni.log.LogSupport
@@ -25,26 +26,17 @@ final class RelayListeners(
   dataRoute:      DataRoute,
   clientRoute:    ClientRoute,
   tlsClientRoute: TlsClientRoute,
-) extends LogSupport:
+) extends PlainDoor
+    with LogSupport:
   private val running = AtomicReference[Option[RunningListeners]](None)
 
   def ports: Option[ListenerPorts] = running.get().map(_.ports)
 
   def start(): Unit =
     val config = configuration.current
-    val tls    = listen(name = "tls-side", port = config.listen.tlsPort, config = config)(
-      _.withHandler((request: Request) => health(request = request))
-        .withWebSocketRoute(TunnelProtocol.Routes.Control, controlRoute.filter)(controlRoute.handler)
-        .withWebSocketRoute(TunnelProtocol.Routes.Data, dataRoute.filter)(dataRoute.handler)
-        .withWebSocketRoute(TunnelProtocol.Routes.Client, tlsClientRoute.filter)(tlsClientRoute.handler)
-    )
-    val plain =
-      try
-        Option.when(config.listen.plain.isEnabled)(
-          listen(name = "plain", port = config.listen.plain.port, config = config)(
-            _.withWebSocketRoute(TunnelProtocol.Routes.Client, clientRoute.filter)(clientRoute.handler)
-          )
-        )
+    val tls    = tlsServer(config = config)
+    val plain  =
+      try Option.when(config.listen.plain.isEnabled)(plainServer(config = config))
       catch
         case NonFatal(error) =>
           tls.stop()
@@ -53,9 +45,34 @@ final class RelayListeners(
     running.set(Some(started))
     info(s"listening on ${config.listen.host}: ${started.ports.description}")
 
-  /** The plain listener can stop while the TLS-side one still answers `/healthz`. A second stop is safe. */
-  private[adapter] def stopPlain(): Unit =
-    running.get().flatMap(_.plain).foreach(_.stop())
+  /** Stops the plain listener and forgets it, so `/healthz` follows whether it is still up. A second stop is safe. */
+  def stopPlain(): Unit =
+    stoppedPlain().foreach { server =>
+      SocketClose.awaitPending()
+      server.stop()
+    }
+
+  /** Binds the plain listener again when a reload turns it back on. The port is the one the running snapshot kept. */
+  def startPlain(): Unit =
+    if configuration.current.listen.plain.isEnabled then bindPlain()
+
+  @tailrec
+  private def stoppedPlain(): Option[HttpServer] =
+    val seen   = running.get()
+    val server = seen.flatMap(_.plain)
+    if running.compareAndSet(seen, seen.map(_.copy(plain = None))) then server else stoppedPlain()
+
+  @tailrec
+  private def bindPlain(): Unit =
+    val seen = running.get()
+    seen match
+      case Some(current) if current.plain.isEmpty =>
+        val server = plainServer(config = configuration.current)
+        if running.compareAndSet(seen, Some(current.copy(plain = Some(server)))) then ()
+        else
+          server.stop()
+          bindPlain()
+      case _ => ()
 
   def stop(): Unit =
     running.getAndSet(None).foreach { listeners =>
@@ -81,6 +98,19 @@ final class RelayListeners(
   private def plainIsUp(listeners: RunningListeners): Boolean =
     val plain = configuration.current.listen.plain
     !plain.isEnabled || listeners.plain.exists(_.isRunning)
+
+  private def tlsServer(config: RelayConfig): HttpServer =
+    listen(name = "tls-side", port = config.listen.tlsPort, config = config)(
+      _.withHandler((request: Request) => health(request = request))
+        .withWebSocketRoute(TunnelProtocol.Routes.Control, controlRoute.filter)(controlRoute.handler)
+        .withWebSocketRoute(TunnelProtocol.Routes.Data, dataRoute.filter)(dataRoute.handler)
+        .withWebSocketRoute(TunnelProtocol.Routes.Client, tlsClientRoute.filter)(tlsClientRoute.handler)
+    )
+
+  private def plainServer(config: RelayConfig): HttpServer =
+    listen(name = "plain", port = config.listen.plain.port, config = config)(
+      _.withWebSocketRoute(TunnelProtocol.Routes.Client, clientRoute.filter)(clientRoute.handler)
+    )
 
   private def listen(name: String, port: Int, config: RelayConfig)(
     routes: HttpServerConfig => HttpServerConfig

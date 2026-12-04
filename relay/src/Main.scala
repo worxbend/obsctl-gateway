@@ -39,7 +39,14 @@ object Main:
           )
         case Right(Some(RelayCommand.Run(configFile))) =>
           withConfig(configFile = configFile, environment = environment, err = err)(config =>
-            serve(config = config, out = out, err = err, stop = stop)
+            serve(
+              config      = config,
+              configFile  = configFile,
+              environment = environment,
+              out         = out,
+              err         = err,
+              stop        = stop,
+            )
           )
     finally stop.markFinished()
 
@@ -58,15 +65,24 @@ object Main:
     summary.foreach(line => out.println(line))
     Succeeded
 
-  // Leaving `run` shuts the design down, which stops both listeners.
-  private def serve(config: RelayConfig, out: PrintStream, err: PrintStream, stop: StopSignal): Int =
+  // Leaving `run` shuts the design down, which stops the watcher and both listeners.
+  private def serve(
+    config:      RelayConfig,
+    configFile:  Path,
+    environment: Map[String, String],
+    out:         PrintStream,
+    err:         PrintStream,
+    stop:        StopSignal,
+  ): Int =
     try
-      RelayDesign.of(config = config).run { (listeners: RelayListeners) =>
-        listeners.ports.foreach(ports =>
-          out.println(s"obsctl-relay is running on ${config.listen.host}: ${ports.description}")
-        )
-        stop.awaitRequest()
-      }
+      RelayDesign
+        .watching(config = config, file = configFile, environment = environment, random = SecureRandom())
+        .run { (listeners: RelayListeners) =>
+          listeners.ports.foreach(ports =>
+            out.println(s"obsctl-relay is running on ${config.listen.host}: ${ports.description}")
+          )
+          stop.awaitRequest()
+        }
       out.println("obsctl-relay stopped")
       Succeeded
     catch

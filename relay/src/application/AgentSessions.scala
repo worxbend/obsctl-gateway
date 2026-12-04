@@ -41,9 +41,10 @@ final class AgentSessions(configuration: RelayConfigSource, random: SecureRandom
     with LogSupport:
   import AgentSessions.*
 
-  private val control    = AtomicReference[Option[ControlChannel]](None)
-  private val sessions   = AtomicReference[Map[SessionId, Entry]](Map.empty)
-  private val waitTokens = AtomicLong(0L)
+  private val control       = AtomicReference[Option[ControlChannel]](None)
+  private val sessions      = AtomicReference[Map[SessionId, Entry]](Map.empty)
+  private val waitTokens    = AtomicLong(0L)
+  private val revokedClaims = AtomicReference(Map.empty[SessionId, ObsClose])
 
   def open(client: IdentifiedClient, session: ClientSession): UpstreamSession =
     val sessionId = SessionId.generate(random = random)
@@ -132,12 +133,41 @@ final class AgentSessions(configuration: RelayConfigSource, random: SecureRandom
       )
     // Closed while only claimed. Cancelling this open would drop a close code that is still queued.
     case Some(entry @ Entry(_, Link.ClosedEarly, _, _)) => (Some(entry), NoEffect)
-    case other => (other, () => channel.close(code = NormalClosure, reason = CancelledReason))
+    case other => (other, () => closeAbsent(sessionId = sessionId, channel = channel))
   }
 
   /** A frame from OBS on the session's data channel. */
   def fromAgent(sessionId: SessionId, frame: String): Unit =
     sessions.get().get(sessionId).foreach(_.session.deliver(frame = frame))
+
+  /** Closes every open data channel with `code`, then forgets the sessions so that close is not read as OBS's.
+    * A channel that already passed `claim` has no socket yet. It closes with the same code when it attaches. A
+    * channel that was not claimed sees the usual cancel close.
+    */
+  def closeDataChannels(code: Int, reason: String): Unit =
+    val dropped = sessions.getAndSet(Map.empty)
+    rememberClaimed(dropped = dropped, code = code, reason = reason)
+    dropped.values.flatMap(_.link.openChannel).foreach(_.close(code = code, reason = reason))
+
+  /** The data socket does not exist at `claim`, so the close waits until `attach`. */
+  private def rememberClaimed(dropped: Map[SessionId, Entry], code: Int, reason: String): Unit =
+    val claimed = dropped.collect {
+      case (sessionId, Entry(_, Link.Claimed(_), _, _)) => sessionId -> ObsClose(code = code, reason = reason)
+    }
+    if claimed.nonEmpty then revokedClaims.updateAndGet(_ ++ claimed): Unit
+
+  private def closeAbsent(sessionId: SessionId, channel: DataChannel): Unit =
+    val close = takeRevoked(sessionId = sessionId).getOrElse(ObsClose(code = NormalClosure, reason = CancelledReason))
+    channel.close(code = close.code, reason = close.reason)
+
+  @tailrec
+  private def takeRevoked(sessionId: SessionId): Option[ObsClose] =
+    val current = revokedClaims.get()
+    current.get(sessionId) match
+      case None            => None
+      case found @ Some(_) =>
+        if revokedClaims.compareAndSet(current, current - sessionId) then found
+        else takeRevoked(sessionId = sessionId)
 
   /** The relay itself is closing this data channel. Its close code must not be forwarded as OBS's. */
   def closingLocally(sessionId: SessionId): Unit =

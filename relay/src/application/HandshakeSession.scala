@@ -188,3 +188,18 @@ object HandshakeSession:
     session.armIdentifyTimeout()
     session.perform(actions = start.actions)
     session
+
+  /** The certificate was already gone. No Hello, and no identify timer that would close with another code. */
+  private[application] def closed(
+    connection: ClientConnection,
+    opener:     SessionOpener,
+    caller:     String,
+  ): HandshakeSession =
+    new HandshakeSession(
+      initial            = ClientHandshake.Closed,
+      connection         = connection,
+      opener             = opener,
+      caller             = caller,
+      identifyTimeout    = Duration.ZERO,
+      outboundLimitBytes = 0,
+    )
