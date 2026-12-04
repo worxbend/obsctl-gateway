@@ -81,6 +81,10 @@ final class RelayListeners(
       // Ping is per listener. The TLS listener also carries the control channel; a peer that answers those pings is
       // still lost when its Heartbeat stops (F20).
       .withWebSocketPingIntervalMillis(config.limits.pingInterval.toMillis.toInt)
+      // Both are fixed when the listener starts (F19). The reader stores these as a positive Int number of bytes or
+      // milliseconds, so the write timeout fits the Int the server takes.
+      .withWebSocketMaxFrameSize(config.limits.maxMessageBytes)
+      .withWriteTimeoutMillis(config.limits.writeTimeout.toMillis.toInt)
 
 final private case class RunningListeners(plain: Option[HttpServer], tls: HttpServer):
   def ports: ListenerPorts = ListenerPorts(plain = plain.map(_.localPort), tls = tls.localPort)

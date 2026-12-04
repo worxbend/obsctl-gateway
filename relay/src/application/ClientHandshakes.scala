@@ -4,34 +4,64 @@ import com.worxbend.obsctl.protocol.obs.Challenge
 import com.worxbend.obsctl.relay.domain.{
   ClientConnection,
   ClientHandshake,
+  ClientRefusal,
   ObsVersions,
   OpenClients,
   RelayConfigSource,
+  SessionCapacity,
   SessionOpener,
+  SessionPermit,
 }
 import java.security.SecureRandom
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
+import scala.annotation.tailrec
 
 /** Starts the handshake of each admitted client with the password current at that moment, so a new password applies to
   * new connections only. Every admitted socket stays reachable until it closes, because a session counts from the 101
-  * response (SPEC 4.2 rule 7) and losing the agent closes those too.
+  * response (SPEC 4.2 rule 7) and losing the agent closes those too. The same object hands out the slots, so a close
+  * frees the one the filter reserved.
   */
 final class ClientHandshakes(configuration: RelayConfigSource, opener: SessionOpener, random: SecureRandom)
-    extends OpenClients:
-  private val open = AtomicReference(Set.empty[ClientConnection])
+    extends OpenClients
+    with SessionCapacity:
+  private val open      = AtomicReference(Set.empty[ClientConnection])
+  private val unadopted = AtomicReference(Set.empty[Permit])
+  private val sessions  = AtomicInteger(0)
+  private val pending   = AtomicInteger(0)
+
+  def tryReserve(): Either[ClientRefusal, SessionPermit] =
+    reapUnadopted()
+    val limits = configuration.current.limits
+    if !claim(counter = sessions, limit = limits.maxSessions) then Left(ClientRefusal.SessionLimit)
+    else if !claim(counter = pending, limit = limits.maxPendingHandshakes) then
+      sessions.decrementAndGet(): Unit
+      Left(ClientRefusal.PendingHandshakes)
+    else
+      val permit = Permit(deadlineNanos = System.nanoTime() + limits.writeTimeout.toNanos)
+      unadopted.updateAndGet(_ + permit): Unit
+      Right(permit)
+
+  /** The 101 is written after `tryReserve` returns. A failed write never opens a socket, so `onClose` cannot free it. */
+  private def reapUnadopted(): Unit =
+    val now = System.nanoTime()
+    unadopted.get().foreach { permit =>
+      if permit.past(nowNanos = now) then permit.expire()
+    }
 
   def begin(versions: ObsVersions, connection: ClientConnection, caller: String): HandshakeSession =
     track(connection = connection)
+    val config = configuration.current
     HandshakeSession.begin(
       start = ClientHandshake.start(
         versions  = versions,
-        password  = configuration.current.password,
+        password  = config.password,
         challenge = Challenge.random(random = random),
       ),
-      connection      = connection,
-      opener          = opener,
-      caller          = caller,
-      identifyTimeout = configuration.current.limits.identifyTimeout,
+      connection         = connection,
+      opener             = opener,
+      caller             = caller,
+      identifyTimeout    = config.limits.identifyTimeout,
+      outboundLimitBytes = config.limits.maxMessageBytes,
     )
 
   /** The socket closed on its own; `closeAll` no longer needs it. */
@@ -43,3 +73,45 @@ final class ClientHandshakes(configuration: RelayConfigSource, opener: SessionOp
 
   private def track(connection: ClientConnection): Unit =
     open.updateAndGet(_ + connection): Unit
+
+  /** One slot, or none. A failed compare retries; a full counter does not. */
+  @tailrec
+  private def claim(counter: AtomicInteger, limit: Int): Boolean =
+    val held = counter.get()
+    if held >= limit then false
+    else if counter.compareAndSet(held, held + 1) then true
+    else claim(counter = counter, limit = limit)
+
+  /** Unadopted until the socket exists, pending until Identified has been sent, then a session until the socket closes. */
+  final private class Permit(deadlineNanos: Long) extends SessionPermit:
+    private val phase = AtomicReference(PermitPhase.Unadopted)
+
+    def adopt(): Unit =
+      if phase.compareAndSet(PermitPhase.Unadopted, PermitPhase.Pending) then drop()
+
+    def identified(): Unit =
+      if phase.compareAndSet(PermitPhase.Pending, PermitPhase.Identified) then pending.decrementAndGet(): Unit
+
+    def release(): Unit =
+      drop()
+      phase.getAndSet(PermitPhase.Released) match
+        case PermitPhase.Unadopted | PermitPhase.Pending =>
+          pending.decrementAndGet(): Unit
+          sessions.decrementAndGet(): Unit
+        case PermitPhase.Identified => sessions.decrementAndGet(): Unit
+        case PermitPhase.Released   => ()
+
+    private[ClientHandshakes] def past(nowNanos: Long): Boolean = nowNanos - deadlineNanos >= 0
+
+    /** Only an upgrade that is still waiting on its 101. A socket that already called `adopt` keeps its slot. */
+    private[ClientHandshakes] def expire(): Unit =
+      if phase.compareAndSet(PermitPhase.Unadopted, PermitPhase.Released) then
+        pending.decrementAndGet(): Unit
+        sessions.decrementAndGet(): Unit
+        drop()
+
+    private def drop(): Unit =
+      unadopted.updateAndGet(_ - this): Unit
+
+  private enum PermitPhase:
+    case Unadopted, Pending, Identified, Released

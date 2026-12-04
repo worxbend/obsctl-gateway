@@ -23,8 +23,28 @@ object RawUpgrade:
   def open(port: Int, path: String, headers: Seq[(String, String)]): RawClient =
     open(port = port, path = path, host = s"127.0.0.1:$port", headers = headers)
 
+  /** `receiveBufferBytes` is set before connect, so a peer that stops reading fills its window quickly. */
+  def open(port: Int, path: String, headers: Seq[(String, String)], receiveBufferBytes: Int): RawClient =
+    open(
+      port               = port,
+      path               = path,
+      host               = s"127.0.0.1:$port",
+      headers            = headers,
+      receiveBufferBytes = Some(receiveBufferBytes),
+    )
+
   def open(port: Int, path: String, host: String, headers: Seq[(String, String)]): RawClient =
+    open(port = port, path = path, host = host, headers = headers, receiveBufferBytes = None)
+
+  private def open(
+    port:               Int,
+    path:               String,
+    host:               String,
+    headers:            Seq[(String, String)],
+    receiveBufferBytes: Option[Int],
+  ): RawClient =
     val socket = Socket()
+    receiveBufferBytes.foreach(socket.setReceiveBufferSize)
     socket.connect(InetSocketAddress("127.0.0.1", port), TimeoutMillis)
     socket.setSoTimeout(TimeoutMillis)
     val extra = headers.map((name, value) => s"$name: $value\r\n").mkString
@@ -91,6 +111,16 @@ final class RawClient(socket: Socket, in: DataInputStream, val status: Int, val 
   def isQuietFor(millis: Long): Boolean =
     Thread.sleep(millis)
     in.available() == 0
+
+  /** Reads until the peer drops the socket. A stalled write ends as EOF or a reset, not a close frame (F19). */
+  def awaitEnd(timeoutMillis: Int): Unit =
+    socket.setSoTimeout(timeoutMillis)
+    try
+      while in.read() >= 0 do ()
+    catch
+      case _: java.net.SocketTimeoutException =>
+        throw AssertionError(s"the peer was still open after ${timeoutMillis}ms")
+      case _: java.net.SocketException => ()
 
   def close(): Unit = socket.close()
 

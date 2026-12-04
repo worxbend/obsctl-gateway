@@ -37,6 +37,8 @@ class HandshakeSessionTest extends UniTest:
 
     def close(code: Int, reason: String): Unit = closes += Closed(code = code, reason = reason)
 
+    def identified(): Unit = ()
+
   private val random    = SecureRandom()
   private val password  = PasswordVerifier(password = Sensitive(Password), salt = Salt.random(random = random))
   private val challenge = Challenge.random(random = random)
@@ -61,11 +63,12 @@ class HandshakeSessionTest extends UniTest:
 
   private def begin(connection: ClientConnection, opener: SessionOpener): HandshakeSession =
     HandshakeSession.begin(
-      start           = ClientHandshake.start(versions = versions, password = password, challenge = challenge),
-      connection      = connection,
-      opener          = opener,
-      caller          = "192.0.2.7",
-      identifyTimeout = Duration.ofMinutes(5),
+      start              = ClientHandshake.start(versions = versions, password = password, challenge = challenge),
+      connection         = connection,
+      opener             = opener,
+      caller             = "192.0.2.7",
+      identifyTimeout    = Duration.ofMinutes(5),
+      outboundLimitBytes = 1_000_000,
     )
 
   test("Hello goes out when the session begins") {

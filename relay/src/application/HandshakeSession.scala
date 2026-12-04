@@ -10,6 +10,7 @@ import com.worxbend.obsctl.relay.domain.{
   SessionOpener,
   UpstreamSession,
 }
+import java.nio.charset.StandardCharsets
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicReference
 import scala.annotation.tailrec
@@ -20,11 +21,12 @@ import wvlet.uni.log.LogSupport
   * that caused it. No lock is held while a frame is sent, because a send may block for the write timeout (F19).
   */
 final class HandshakeSession private (
-  initial:         ClientHandshake,
-  connection:      ClientConnection,
-  opener:          SessionOpener,
-  caller:          String,
-  identifyTimeout: Duration,
+  initial:            ClientHandshake,
+  connection:         ClientConnection,
+  opener:             SessionOpener,
+  caller:             String,
+  identifyTimeout:    Duration,
+  outboundLimitBytes: Int,
 ) extends ClientSession
     with LogSupport:
   private val state            = AtomicReference[ClientHandshake](initial)
@@ -81,9 +83,21 @@ final class HandshakeSession private (
 
   @tailrec
   private def step(event: HandshakeEvent): List[HandshakeAction] =
-    val before = state.get()
-    val next   = before.on(event = event)
-    if state.compareAndSet(before, next.next) then next.actions else step(event = event)
+    val before  = state.get()
+    val decided = withinOutboundLimit(step = before.on(event = event))
+    if state.compareAndSet(before, decided.next) then decided.actions else step(event = event)
+
+  /** Frames held until Identified are the only queue this session owns. A blocked send does not add to it (F19). */
+  private def withinOutboundLimit(step: ClientHandshake.Step): ClientHandshake.Step =
+    heldBytes(state = step.next) match
+      case Some(bytes) if bytes > outboundLimitBytes.toLong =>
+        ClientHandshake.Step(next = ClientHandshake.Closed, actions = HandshakeSession.OutboundOverflow)
+      case _ => step
+
+  private def heldBytes(state: ClientHandshake): Option[Long] = state match
+    case ClientHandshake.Opening(_, held) => Some(HandshakeSession.utf8Bytes(frames = held))
+    case ClientHandshake.Releasing(held)  => Some(HandshakeSession.utf8Bytes(frames = held))
+    case ClientHandshake.AwaitingIdentify(_, _) | ClientHandshake.Relaying | ClientHandshake.Closed => None
 
   // `Release` is always the last action of its step, so the loop stays flat however long OBS keeps sending.
   @tailrec
@@ -95,14 +109,23 @@ final class HandshakeSession private (
       perform(actions = rest)
 
   private def carryOut(action: HandshakeAction): Unit = action match
-    case HandshakeAction.Send(frame)             => connection.send(frame = frame)
+    case HandshakeAction.Send(frame) =>
+      connection.send(frame = frame)
+      noteIdentified()
     case HandshakeAction.Deliver(frame)          => connection.send(frame = frame)
     case HandshakeAction.Open(client)            => attach(opened = opener.open(client = client, session = this))
     case HandshakeAction.Forward(frame)          => relayed.send(frame = frame)
     case HandshakeAction.Close(error)            => close(error = error)
-    case HandshakeAction.CloseWith(code, reason) => closeLikeUpstream(code = code, reason = reason)
+    case HandshakeAction.CloseWith(code, reason) => closeWith(code = code, reason = reason)
     case HandshakeAction.EndUpstream             => endUpstream()
     case HandshakeAction.Release                 => ()
+
+  /** Hello is sent while the state is still awaiting Identify. Identified is the send that lands in Releasing. */
+  private def noteIdentified(): Unit = state.get() match
+    case _: ClientHandshake.Releasing => connection.identified()
+    case ClientHandshake.AwaitingIdentify(_, _) | ClientHandshake.Opening(_, _) | ClientHandshake.Relaying |
+        ClientHandshake.Closed =>
+      ()
 
   /** A session that closed while its upstream was being opened ends that upstream here, since `EndUpstream` found none.
     * Whichever of this and `EndUpstream` runs second sees the other's write, so the upstream is closed exactly once.
@@ -122,30 +145,45 @@ final class HandshakeSession private (
     info(s"closing the client session of $caller with ${error.closeCode}: ${error.reason}")
     connection.close(code = error.closeCode, reason = error.reason)
 
-  private def closeLikeUpstream(code: Int, reason: String): Unit =
-    info(s"the upstream of $caller closed with $code; closing the client")
+  private def closeWith(code: Int, reason: String): Unit =
+    if reason == HandshakeSession.OutboundBufferReason then
+      info(s"closing the client session of $caller with $code: $reason")
+    else info(s"the upstream of $caller closed with $code; closing the client")
     connection.close(code = code, reason = reason)
 
   private enum IdentifyWatch:
     case Pending, Deciding, Live, Dead
 
 object HandshakeSession:
+  private val OutboundBufferCode   = 1013
+  private val OutboundBufferReason = "buffer limit"
+
+  private val OutboundOverflow: List[HandshakeAction] = List(
+    HandshakeAction.CloseWith(code = OutboundBufferCode, reason = OutboundBufferReason),
+    HandshakeAction.EndUpstream,
+  )
+
+  private def utf8Bytes(frames: Vector[String]): Long =
+    frames.foldLeft(0L)((total, frame) => total + frame.getBytes(StandardCharsets.UTF_8).length.toLong)
+
   /** Applies the first step, which sends Hello. `caller` names the client in logs: its address, never a secret. The
     * identify timer starts with the socket, before Hello is sent, so a send that blocks still expires (SPEC 4.2 rule 4).
     */
   def begin(
-    start:           ClientHandshake.Step,
-    connection:      ClientConnection,
-    opener:          SessionOpener,
-    caller:          String,
-    identifyTimeout: Duration,
+    start:              ClientHandshake.Step,
+    connection:         ClientConnection,
+    opener:             SessionOpener,
+    caller:             String,
+    identifyTimeout:    Duration,
+    outboundLimitBytes: Int,
   ): HandshakeSession =
     val session = new HandshakeSession(
-      initial         = start.next,
-      connection      = connection,
-      opener          = opener,
-      caller          = caller,
-      identifyTimeout = identifyTimeout,
+      initial            = start.next,
+      connection         = connection,
+      opener             = opener,
+      caller             = caller,
+      identifyTimeout    = identifyTimeout,
+      outboundLimitBytes = outboundLimitBytes,
     )
     session.armIdentifyTimeout()
     session.perform(actions = start.actions)

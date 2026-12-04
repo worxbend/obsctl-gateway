@@ -17,6 +17,7 @@ import com.worxbend.obsctl.relay.domain.{
   OpenClients,
   RelayConfig,
   RelayConfigSource,
+  SessionCapacity,
   SessionOpener,
   TrustRegistry,
 }
@@ -40,9 +41,10 @@ object RelayDesign:
       .bindSingleton[ControlRoute]
       .bindSingleton[AdmitData]
       .bindSingleton[DataRoute]
-      .bindSingleton[AdmitClient]
       .bindSingleton[ClientHandshakes]
       .bindImpl[OpenClients, ClientHandshakes]
+      .bindImpl[SessionCapacity, ClientHandshakes]
+      .bindSingleton[AdmitClient]
       .bindSingleton[ClientRoute]
       .bindSingleton[RelayListeners]
       .onStart(_.start())

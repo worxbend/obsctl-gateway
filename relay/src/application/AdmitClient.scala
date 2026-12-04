@@ -1,16 +1,21 @@
 package com.worxbend.obsctl.relay.application
 
-import com.worxbend.obsctl.relay.domain.{AgentPresence, ClientRefusal, ObsVersions}
+import com.worxbend.obsctl.relay.domain.{AgentPresence, ClientRefusal, ObsVersions, SessionCapacity, SessionPermit}
+
+/** A client the filter has admitted, and the slot that counts until its socket closes. */
+final case class AdmittedClient(versions: ObsVersions, permit: SessionPermit)
 
 /** Decides before the upgrade whether a client may open a WebSocket (SPEC 4.2 rule 2), and with which OBS versions its
-  * Hello goes out. The limits (T2.3), the lockout and the address allow-list (T2.5) join this decision.
+  * Hello goes out. A refusal does not take a slot. The lockout and the address allow-list (T2.5) join this decision.
   */
-final class AdmitClient(presence: AgentPresence):
-  def apply(subprotocols: Seq[String]): Either[ClientRefusal, ObsVersions] =
+final class AdmitClient(presence: AgentPresence, capacity: SessionCapacity):
+  def apply(subprotocols: Seq[String]): Either[ClientRefusal, AdmittedClient] =
     for
-      _ <- Either.cond(!AdmitClient.asksOnlyForMsgPack(subprotocols = subprotocols), (), ClientRefusal.MsgPackRequested)
+      _ <-
+        Either.cond(!AdmitClient.asksOnlyForMsgPack(subprotocols = subprotocols), (), ClientRefusal.MsgPackRequested)
       versions <- ObsVersions.of(status = presence.status)
-    yield versions
+      permit   <- capacity.tryReserve()
+    yield AdmittedClient(versions = versions, permit = permit)
 
 object AdmitClient:
   /** The relay speaks JSON only. `obswebsocket.json`, or no subprotocol at all, is JSON. */

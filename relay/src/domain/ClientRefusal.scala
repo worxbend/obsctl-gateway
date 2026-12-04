@@ -5,8 +5,12 @@ enum ClientRefusal:
   case MsgPackRequested
   case AgentOffline
   case ObsUnreachable
+  case SessionLimit
+  case PendingHandshakes
 
   def message: String = this match
-    case MsgPackRequested => "it asked only for obswebsocket.msgpack, which the relay does not speak"
-    case AgentOffline     => "the agent is offline"
-    case ObsUnreachable   => "OBS is unreachable"
+    case MsgPackRequested  => "it asked only for obswebsocket.msgpack, which the relay does not speak"
+    case AgentOffline      => "the agent is offline"
+    case ObsUnreachable    => "OBS is unreachable"
+    case SessionLimit      => "the session limit is reached"
+    case PendingHandshakes => "the pending handshake limit is reached"
