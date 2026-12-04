@@ -18,11 +18,16 @@ import wvlet.uni.test.*
 class LocalStackTest extends UniTest:
   private val GatewayPassword = "local-stack-gateway-pw"
   private val ObsPassword     = "local-stack-obs-pw"
-  private val TimeoutMillis   = 10000L
+
+  /** Poll budget. Startup shares the machine with the slow soak, so this is not a product latency bound. */
+  private val TimeoutMillis = 30000L
 
   private val ClientUrl         = """Connect a client to: (ws://\S+)""".r
   private val GeneratedPassword = """Gateway password: +(\S+) \(generated for this run""".r
   private val NetworkWarning    = "use only on a trusted network"
+
+  /** Printed last. The connect line is earlier, and the network warning comes after that line. */
+  private val BannerEnd = "Stop with Ctrl-C."
 
   final private class Console:
     private val bytes       = ByteArrayOutputStream()
@@ -48,11 +53,12 @@ class LocalStackTest extends UniTest:
 
   @tailrec
   private def awaitClientUrl(served: Served, deadline: Long): String =
-    ClientUrl.findFirstMatchIn(served.out.text) match
-      case Some(found)                                                             => found.group(1)
-      case None if System.currentTimeMillis() > deadline || served.exitCode.isDone =>
-        fail(s"LocalStack printed no client address:\n${served.out.text}${served.err.text}")
-      case None =>
+    val text = served.out.text
+    ClientUrl.findFirstMatchIn(text) match
+      case Some(found) if text.contains(BannerEnd)                              => found.group(1)
+      case _ if System.currentTimeMillis() > deadline || served.exitCode.isDone =>
+        fail(s"LocalStack printed no client address:\n$text${served.err.text}")
+      case _ =>
         Thread.sleep(10)
         awaitClientUrl(served = served, deadline = deadline)
 
