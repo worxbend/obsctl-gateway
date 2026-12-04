@@ -1,7 +1,15 @@
 package com.worxbend.obsctl.relay
 
-import com.worxbend.obsctl.kernel.StopSignal
-import com.worxbend.obsctl.relay.adapter.{ListenerFailed, RelayCli, RelayCommand, RelayConfigReader, RelayListeners}
+import com.worxbend.obsctl.kernel.{PemCertificate, StopSignal}
+import com.worxbend.obsctl.relay.adapter.{
+  CertificateEditError,
+  ListenerFailed,
+  RelayCertificates,
+  RelayCli,
+  RelayCommand,
+  RelayConfigReader,
+  RelayListeners,
+}
 import com.worxbend.obsctl.relay.application.DescribeConfiguration
 import com.worxbend.obsctl.relay.domain.RelayConfig
 import java.io.PrintStream
@@ -32,10 +40,36 @@ object Main:
         case Left(problem) =>
           err.println(problem)
           UsageError
-        case Right(None)                           => Succeeded
+        case Right(None)                          => Succeeded
+        case Right(Some(RelayCommand.Help(text))) =>
+          out.println(text)
+          Succeeded
         case Right(Some(RelayCommand.Check(file))) =>
           withConfig(configFile = file, environment = environment, err = err)(config =>
             check(config = config, configFile = file, out = out)
+          )
+        case Right(Some(RelayCommand.Fingerprint(certificate))) =>
+          printFingerprint(certificate = certificate, out = out, err = err)
+        case Right(Some(RelayCommand.CertList(configFile))) =>
+          listCertificates(file = configFile, environment = environment, out = out, err = err)
+        case Right(Some(RelayCommand.CertAdd(configFile, holder, certificate))) =>
+          report(
+            attempt = RelayCertificates.add(
+              file        = configFile,
+              environment = environment,
+              holder      = holder,
+              certificate = certificate,
+            ),
+            err = err,
+          )
+        case Right(Some(RelayCommand.CertRemove(configFile, fingerprint))) =>
+          report(
+            attempt = RelayCertificates.remove(
+              file        = configFile,
+              environment = environment,
+              fingerprint = fingerprint,
+            ),
+            err = err,
           )
         case Right(Some(RelayCommand.Run(configFile))) =>
           withConfig(configFile = configFile, environment = environment, err = err)(config =>
@@ -58,6 +92,31 @@ object Main:
         err.println(s"$configFile: ${error.message}")
         InvalidConfiguration
       case Right(config) => command(config)
+
+  private def printFingerprint(certificate: Path, out: PrintStream, err: PrintStream): Int =
+    PemCertificate.read(file = certificate) match
+      case Left(error) =>
+        err.println(error.message)
+        InvalidConfiguration
+      case Right(read) =>
+        out.println(read.fingerprint.canonical)
+        out.println(s"expires ${read.expiresAt}")
+        Succeeded
+
+  private def listCertificates(file: Path, environment: Map[String, String], out: PrintStream, err: PrintStream): Int =
+    RelayCertificates.list(file = file, environment = environment) match
+      case Left(error) =>
+        err.println(error.message)
+        InvalidConfiguration
+      case Right(lines) =>
+        lines.foreach(line => out.println(line))
+        Succeeded
+
+  private def report(attempt: Either[CertificateEditError, Unit], err: PrintStream): Int = attempt match
+    case Left(error) =>
+      err.println(error.message)
+      InvalidConfiguration
+    case Right(_) => Succeeded
 
   private def check(config: RelayConfig, configFile: Path, out: PrintStream): Int =
     val summary = RelayDesign.of(config = config).run((describe: DescribeConfiguration) => describe.summary)
