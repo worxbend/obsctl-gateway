@@ -1,6 +1,6 @@
 # Plan: obsctl-gateway
 
-**Status: approved 2026-11-28. Phase 2 is current. Checkpoint 1 was approved 2026-11-30 without the live OBS check; the owner said to start phase 2. R2 stays open until that check.**
+**Status: approved 2026-11-28. Phase 3 is current. Checkpoint 2 passed 2026-12-04 (report-only; see `docs/checkpoints/CP2.md`). Checkpoint 1 was approved 2026-11-30 without the live OBS check; R2 stays open until that check.**
 
 [GOALS.md](GOALS.md) says why; [SPEC.md](SPEC.md) says what. This file says in which order, and how
 agents work it. Task ids, spec section numbers (`SPEC 4.2`), findings (`F5`), decisions (`D6`), risks
@@ -347,7 +347,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Accept: S5. A 2-minute run of the S6 scenario passes; the 30-minute run is one documented command.
   - Verify: `OBSCTL_SLOW=1 ./mill e2e.test`.
 
-- [ ] **CP2** — report-only checkpoint. S3–S7 with evidence; the 30-minute soak (S6) run and its numbers recorded.
+- [x] **CP2** — report-only checkpoint. S3–S7 with evidence; the 30-minute soak (S6) run and its numbers recorded. Passed 2026-12-04. See `docs/checkpoints/CP2.md`.
 
 ### Phase 3: Certificates and rotation
 
