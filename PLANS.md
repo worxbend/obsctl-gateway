@@ -312,7 +312,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Accept: a client that never identifies is closed with 1008 after the timeout. A relay or an agent that stops answering is detected by heartbeat, and a silent client by ping, each within four ping intervals (S4).
   - Verify: `./mill relay.test + agent.test`.
 - [!] **T2.3 Relay limits and slow consumers** (M)
-  - Blocked: two reviews without a clean verdict. The unadopted-permit test reserves a slot, sleeps, then expects 101. It never checks that a later upgrade is 503 before the deadline, so a `tryReserve` that does not hold the slot still passes (`LimitsTest.scala` permit test, commit `7f9e24b` on `t2.3-relay-limits`). Not merged until a review is clean. A third fix round needs the owner.
+  - Blocked: two reviews without a clean verdict. The unadopted-permit test reserves a slot, sleeps, then expects 101. It never checks that a later upgrade is 503 before the deadline, so a `tryReserve` that does not hold the slot still passes (`LimitsTest.scala` permit test, commit `7f9e24b` on `t2.3-relay-limits`). The owner allowed a third fix round on 2026-12-04. Not merged until a review is clean.
   - Do: the message size limit; `max_sessions` and `max_pending_handshakes` enforced in the upgrade filter; `write_timeout_ms`; ending a stalled or overflowing session with 1013 from a thread that may block.
   - Read: SPEC 4.2 rules 2 and 7, 4.5 (limits), 4.7 (Resilience), 5 (Limits), F9, F10, F19, F21, R5, the T0.5 note.
   - Depends: T2.2.
