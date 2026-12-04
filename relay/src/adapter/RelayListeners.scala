@@ -5,7 +5,7 @@ import com.worxbend.obsctl.relay.application.AgentControl
 import com.worxbend.obsctl.relay.domain.{RelayConfig, RelayConfigSource}
 import java.util.concurrent.atomic.AtomicReference
 import scala.util.control.NonFatal
-import wvlet.uni.http.{Http, HttpServer, HttpServerConfig}
+import wvlet.uni.http.{Http, HttpMethod, HttpServer, HttpServerConfig, HttpStatus, Request, Response}
 import wvlet.uni.log.LogSupport
 
 /** The ports the listeners got; a configured port 0 becomes the one the system chose. */
@@ -32,7 +32,8 @@ final class RelayListeners(
   def start(): Unit =
     val config = configuration.current
     val tls    = listen(name = "tls-side", port = config.listen.tlsPort, config = config)(
-      _.withWebSocketRoute(TunnelProtocol.Routes.Control, controlRoute.filter)(controlRoute.handler)
+      _.withHandler((request: Request) => health(request = request))
+        .withWebSocketRoute(TunnelProtocol.Routes.Control, controlRoute.filter)(controlRoute.handler)
         .withWebSocketRoute(TunnelProtocol.Routes.Data, dataRoute.filter)(dataRoute.handler)
     )
     // The TLS door's client route arrives with T3.3.
@@ -51,6 +52,10 @@ final class RelayListeners(
     running.set(Some(started))
     info(s"listening on ${config.listen.host}: ${started.ports.description}")
 
+  /** The plain listener can stop while the TLS-side one still answers `/healthz`. A second stop is safe. */
+  private[adapter] def stopPlain(): Unit =
+    running.get().flatMap(_.plain).foreach(_.stop())
+
   def stop(): Unit =
     running.getAndSet(None).foreach { listeners =>
       // Half-closing the TCP socket does not deliver the agent's onClose while the ping timer is armed.
@@ -60,6 +65,21 @@ final class RelayListeners(
       listeners.tls.stop()
       info("both listeners stopped")
     }
+
+  /** No fingerprint: the edge never forwards this path, and the probe runs on the private network (SPEC 4.4). */
+  private def health(request: Request): Response =
+    if request.method == HttpMethod.GET && request.path == TunnelProtocol.Routes.Health then
+      if everyEnabledListenerIsUp then Response(HttpStatus.Ok_200) else Response(HttpStatus.ServiceUnavailable_503)
+    else Response(HttpStatus.NotFound_404)
+
+  private def everyEnabledListenerIsUp: Boolean =
+    running.get() match
+      case Some(listeners) => listeners.tls.isRunning && plainIsUp(listeners = listeners)
+      case None            => false
+
+  private def plainIsUp(listeners: RunningListeners): Boolean =
+    val plain = configuration.current.listen.plain
+    !plain.isEnabled || listeners.plain.exists(_.isRunning)
 
   private def listen(name: String, port: Int, config: RelayConfig)(
     routes: HttpServerConfig => HttpServerConfig

@@ -1,6 +1,13 @@
 package com.worxbend.obsctl.relay.application
 
-import com.worxbend.obsctl.protocol.tunnel.{AgentMessage, Limits, ObsStatus, RelayMessage, TunnelProtocol}
+import com.worxbend.obsctl.protocol.tunnel.{
+  AgentMessage,
+  Limits,
+  ObsStatus,
+  RelayMessage,
+  ShutdownReason,
+  TunnelProtocol,
+}
 import com.worxbend.obsctl.relay.domain.{
   AgentPresence,
   AgentStatus,
@@ -11,6 +18,7 @@ import com.worxbend.obsctl.relay.domain.{
 }
 import java.time.Duration
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong, AtomicReference}
+import scala.util.control.NonFatal
 import wvlet.uni.log.LogSupport
 
 /** Holds the agent's one control channel (SPEC 4.3): a new channel replaces the open one, which is closed. The agent
@@ -48,10 +56,23 @@ final class AgentControl(configuration: RelayConfigSource, events: ControlEvents
   def closed(channel: ControlChannel): Unit =
     if drop(channel = channel) then info("the agent's control channel closed; the agent is offline")
 
-  /** A ping-armed read ignores a TCP half-close until its socket timeout, so the agent needs a close frame first. */
+  /** A ping-armed read ignores a TCP half-close until its socket timeout, so the agent needs a close frame first.
+    * `Shutdown` goes out before that close. No open channel means there is nothing to tell, and the sessions still
+    * close.
+    */
   def release(): Unit =
+    tellShutdown()
+    clients.closeAll(code = ServiceRestart, reason = StoppingReason)
     held.get().foreach { current =>
-      if drop(channel = current.channel) then current.channel.close(code = SilenceCode, reason = StoppingReason)
+      if detach(channel = current.channel) then current.channel.close(code = SilenceCode, reason = StoppingReason)
+    }
+
+  /** A dead control socket must not keep shutdown from closing sessions and the listeners. */
+  private def tellShutdown(): Unit =
+    held.get().foreach { current =>
+      try current.channel.send(message = RelayMessage.Shutdown(reason = ShutdownReason.Draining))
+      catch
+        case NonFatal(error) => warn(s"the agent was not told the relay is stopping: ${error.getMessage}")
     }
 
   private def handle(channel: ControlChannel, message: AgentMessage): Unit =
@@ -123,11 +144,16 @@ final class AgentControl(configuration: RelayConfigSource, events: ControlEvents
 
   /** True when `channel` was the one held. A replacement calls `lost` itself and must not close client sessions. */
   private def drop(channel: ControlChannel): Boolean =
+    val detached = detach(channel = channel)
+    if detached then clients.closeAll(code = ServiceRestart, reason = ControlLostReason)
+    detached
+
+  /** Stops the heartbeat watch of `channel` when it is the one held. Does not close client sessions. */
+  private def detach(channel: ControlChannel): Boolean =
     val removed = held.getAndUpdate(_.filterNot(_.channel == channel)).filter(_.channel == channel)
     removed.foreach { gone =>
       gone.pulse.foreach(_.stop())
-      events.lost(channel   = gone.channel)
-      clients.closeAll(code = ServiceRestart, reason = ControlLostReason)
+      events.lost(channel = gone.channel)
     }
     removed.isDefined
 

@@ -291,3 +291,33 @@ class AgentControlTest extends UniTest:
     channel.closes shouldBe empty
     control.status shouldBe AgentStatus.Online(obs = obsUp)
   }
+
+  test("release with no agent closes client sessions with 1012 and does not wait for one") {
+    val clients = RecordingClients()
+    val control = newControl(events = FakeEvents(), clients = clients)
+    control.release()
+    clients.closes.toSeq shouldBe Seq(Closed(code = AgentControl.ServiceRestart, reason = AgentControl.StoppingReason))
+  }
+
+  test("release sends Shutdown before it closes the control channel, then closes sessions with 1012") {
+    val trace   = ArrayBuffer.empty[String]
+    val clients = new OpenClients:
+      def closeAll(code: Int, reason: String): Unit = trace += s"clients $code $reason"
+    val control = newControl(events = FakeEvents(), clients = clients)
+    val channel = new ControlChannel:
+      def send(message: RelayMessage): Unit =
+        trace +=
+          (message match
+            case _: RelayMessage.Shutdown => "shutdown"
+            case _                        => "other")
+      def close(code: Int, reason: String): Unit = trace += "channel-closed"
+    control.opened(channel   = channel)
+    control.received(channel = channel, text = hello(obs = obsUp))
+    trace.clear()
+    control.release()
+    trace.toSeq shouldBe Seq(
+      "shutdown",
+      s"clients ${AgentControl.ServiceRestart} ${AgentControl.StoppingReason}",
+      "channel-closed",
+    )
+  }
