@@ -1,10 +1,18 @@
 package com.worxbend.obsctl.relay
 
-import com.worxbend.obsctl.relay.adapter.{ClientRoute, ControlRoute, DataRoute, FixedRelayConfigSource, RelayListeners}
+import com.worxbend.obsctl.relay.adapter.{
+  ClientRoute,
+  ControlRoute,
+  DataRoute,
+  FixedRelayConfigSource,
+  RelayListeners,
+  TlsClientRoute,
+}
 import com.worxbend.obsctl.relay.application.{
   AdmitAgent,
   AdmitClient,
   AdmitData,
+  AdmitTlsClient,
   AgentControl,
   AgentSessions,
   ClientHandshakes,
@@ -47,7 +55,9 @@ object RelayDesign:
       .bindImpl[OpenClients, ClientHandshakes]
       .bindImpl[SessionCapacity, ClientHandshakes]
       .bindSingleton[AdmitClient]
+      .bindSingleton[AdmitTlsClient]
       .bindSingleton[ClientRoute]
+      .bindSingleton[TlsClientRoute]
       .bindSingleton[RelayListeners]
       .onStart(_.start())
       .onShutdown(_.stop())
