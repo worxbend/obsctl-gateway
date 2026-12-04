@@ -325,7 +325,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `agent/`, `e2e/`.
   - Accept: S3. Restarting the fake OBS or the relay is recovered without restarting the agent. A status change reaches the relay within 2 s.
   - Verify: `./mill agent.test + e2e.test`.
-- [ ] **T2.5 Abuse controls** (M)
+- [x] **T2.5 Abuse controls** (M)
   - Do: lockout after closes with 4009; the address allow-list; the caller's address from `X-Obsctl-Client-Addr`.
   - Read: SPEC 4.2 rule 2, 4.4 (Address header), 5 (Lockout, Address allow-list), F6.
   - Depends: T2.3.
