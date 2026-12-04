@@ -15,17 +15,22 @@ final class AgentConfigReader(environment: Map[String, String]):
       .load[AgentConfigFile](file = file, environment = environment)
       .left
       .map(error => AgentConfigError.Unloadable(error = error))
-      .flatMap(loaded => toSnapshot(file = loaded))
+      .flatMap(loaded => toSnapshot(configFile = file, file = loaded))
 
-  private def toSnapshot(file: AgentConfigFile): Either[AgentConfigError, AgentConfig] =
+  private def toSnapshot(configFile: Path, file: AgentConfigFile): Either[AgentConfigError, AgentConfig] =
     for
       gateway <- gatewayEndpoint(section = file.gateway)
       obsUrl  <- webSocketUrl(key = "obs.url", text = file.obs.url)
     yield AgentConfig(
-      gateway  = gateway,
-      identity = AgentIdentity(file = file.identity.file, password = file.identity.password_file),
-      obs      = ObsEndpoint(url = obsUrl, password = file.obs.password_env),
+      gateway   = gateway,
+      identity  = AgentIdentity(file = file.identity.file, password = file.identity.password_file),
+      obs       = ObsEndpoint(url = obsUrl, password = file.obs.password_env),
+      directory = directoryOf(configFile),
     )
+
+  private def directoryOf(configFile: Path): Path =
+    val absolute = configFile.toAbsolutePath.normalize
+    Option(absolute.getParent).getOrElse(absolute)
 
   private def gatewayEndpoint(section: GatewaySection): Either[AgentConfigError, GatewayEndpoint] =
     for

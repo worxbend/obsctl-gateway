@@ -33,12 +33,15 @@ object AgentConfigFixture:
        |  password_env: $ObsPasswordVariable
        |""".stripMargin
 
-  /** A snapshot that reaches OBS at `obsUrl`; the gateway and identity parts are carried only. */
+  /** A snapshot that reaches OBS at `obsUrl`; the gateway and identity parts are carried only. Each call gets its own
+    * directory so a pin watcher does not share `trust.yml` with another test.
+    */
   def config(obsUrl: String): AgentConfig =
     AgentConfig(
-      gateway  = GatewayEndpoint(host = "127.0.0.1", port = 443, certificates = Set(fingerprint(text = GatewayText))),
-      identity = AgentIdentity(file = Path.of("agent.p12"), password = Sensitive(IdentityPassword)),
-      obs      = ObsEndpoint(url = obsUrl, password = Sensitive(ObsPassword)),
+      gateway   = GatewayEndpoint(host = "127.0.0.1", port = 443, certificates = Set(fingerprint(text = GatewayText))),
+      identity  = AgentIdentity(file = Path.of("agent.p12"), password = Sensitive(IdentityPassword)),
+      obs       = ObsEndpoint(url = obsUrl, password = Sensitive(ObsPassword)),
+      directory = Files.createTempDirectory("agent-pins"),
     )
 
   def fingerprint(text: String): CertificateFingerprint =

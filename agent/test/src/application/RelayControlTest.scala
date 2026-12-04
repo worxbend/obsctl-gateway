@@ -13,8 +13,9 @@ import com.worxbend.obsctl.agent.domain.{
   ObsPipe,
   ObsSessionRequest,
   ObsSight,
+  RelayPins,
 }
-import com.worxbend.obsctl.kernel.Sensitive
+import com.worxbend.obsctl.kernel.{CertificateFingerprint, Sensitive}
 import com.worxbend.obsctl.protocol.tunnel.{
   AgentMessage,
   Limits,
@@ -74,6 +75,7 @@ class RelayControlTest extends UniTest:
       gateway  = gateway,
       sessions = AgentSessions(obs = DownObs, gateway = gateway),
       schedule = ReconnectSchedule.Prompt,
+      pins     = FixedPins(pins = Set(fingerprint(GatewayText))),
     )
 
   private def eventually(condition: => Boolean): Boolean =
@@ -218,6 +220,7 @@ class RelayControlTest extends UniTest:
           relay.send(message =
             RelayMessage.Welcome(limits = quietLimits, gatewayCertificates = Set(fingerprint(GatewayText)))
           )
+          relay.nextMessage() shouldBe AgentMessage.TrustAck(gatewayCertificates = Set(fingerprint(GatewayText)))
           eventually(fake.identifiedConnections >= 1) shouldBe true
           val downAt = System.nanoTime()
           fake.stop()
@@ -289,3 +292,15 @@ final private class StubLink extends GatewayLink:
   def queuedBytes: Long = 0L
 
   def close(code: Int, reason: String): Unit = codes.add(code): Unit
+
+final private class FixedPins(pins: Set[CertificateFingerprint]) extends RelayPins:
+  def current: Set[CertificateFingerprint] = pins
+
+  def offer(
+    offered:    Set[CertificateFingerprint],
+    connection: Option[CertificateFingerprint],
+  ): Set[CertificateFingerprint] = pins
+
+  def start(): Unit = ()
+
+  def stop(): Unit = ()

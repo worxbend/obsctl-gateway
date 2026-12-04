@@ -42,6 +42,7 @@ class AgentConfigReaderTest extends UniTest:
     config.identity.password.reveal shouldBe IdentityPassword
     config.obs.url shouldBe "ws://127.0.0.1:4455"
     config.obs.password.reveal shouldBe ObsPassword
+    config.directory shouldBe directory
   }
 
   test("printing the configuration shows neither password") {

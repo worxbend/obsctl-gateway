@@ -2,7 +2,7 @@ package com.worxbend.obsctl.agent.adapter
 
 import com.worxbend.obsctl.agent.domain.{GatewayDialer, GatewayFrameSink, GatewayLink, GatewayUnreachable}
 
-/** What the binary dials with until the TLS dialer of T3.6 exists: every dial fails, saying why. */
+/** A dialer that never opens a socket. Tests use it when the relay must be reported unreachable. */
 object NoGatewayDialer extends GatewayDialer:
   def dial(
     route:   String,

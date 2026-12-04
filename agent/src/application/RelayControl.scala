@@ -9,7 +9,9 @@ import com.worxbend.obsctl.agent.domain.{
   GatewayUnreachable,
   ObsConnector,
   OutboundBound,
+  RelayPins,
 }
+import com.worxbend.obsctl.kernel.CertificateFingerprint
 import com.worxbend.obsctl.protocol.tunnel.{AgentMessage, Limits, ObsStatus, RelayMessage, TunnelProtocol}
 import java.time.Duration
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong, AtomicReference}
@@ -27,6 +29,7 @@ final class RelayControl(
   gateway:  GatewayDialer,
   sessions: AgentSessions,
   schedule: ReconnectSchedule,
+  pins:     RelayPins,
 ) extends LogSupport:
   import RelayControl.*
 
@@ -79,18 +82,25 @@ final class RelayControl(
     reported = Some(status)
 
   private def handle(channel: GatewayLink, message: RelayMessage): Unit = message match
-    case RelayMessage.Welcome(limits, _) =>
+    case RelayMessage.Welcome(limits, certificates) =>
       welcome.set(Some(limits))
       info("the relay welcomed the agent; it is online")
       gate.synchronized { greeted = true }
-      startBeat(channel = channel, intervalMs = limits.pingIntervalMs)
+      acknowledge(channel = channel, offered    = certificates)
+      startBeat(channel   = channel, intervalMs = limits.pingIntervalMs)
       flushStatus()
     case request: RelayMessage.OpenSession =>
       sessions.open(request = request, reply = answer => sendBounded(channel = channel, frame = answer.toJson))
-    case RelayMessage.CancelSession(sessionId) => sessions.cancel(sessionId = sessionId)
-    case RelayMessage.HeartbeatAck             => beat.get().foreach(_.ack())
-    // Its pin set is applied by T3.6. The channel closing is what reconnects.
-    case _: RelayMessage.TrustUpdate | _: RelayMessage.Shutdown => ()
+    case RelayMessage.CancelSession(sessionId)  => sessions.cancel(sessionId = sessionId)
+    case RelayMessage.HeartbeatAck              => beat.get().foreach(_.ack())
+    case RelayMessage.TrustUpdate(certificates) => acknowledge(channel = channel, offered = certificates)
+    // The channel closing is what reconnects.
+    case _: RelayMessage.Shutdown => ()
+
+  /** Rule 6. The ack names the set still held, whether or not the offer was stored. */
+  private def acknowledge(channel: GatewayLink, offered: Set[CertificateFingerprint]): Unit =
+    val held = pins.offer(offered = offered, connection = channel.relayFingerprint)
+    sendBounded(channel = channel, frame = AgentMessage.TrustAck(gatewayCertificates = held).toJson)
 
   private def noteObs(status: ObsStatus): Unit =
     try

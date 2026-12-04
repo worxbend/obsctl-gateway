@@ -1,7 +1,7 @@
 package com.worxbend.obsctl.agent.application
 
 import com.worxbend.obsctl.agent.{AgentTestDesign, Closed, LoopbackGatewayDialer, ScriptedDataChannel, ScriptedRelay}
-import com.worxbend.obsctl.agent.AgentConfigFixture.{AgentText, ObsPassword}
+import com.worxbend.obsctl.agent.AgentConfigFixture.{fingerprint, AgentText, GatewayText, ObsPassword}
 import com.worxbend.obsctl.kernel.Sensitive
 import com.worxbend.obsctl.protocol.tunnel.{AgentMessage, Limits, RelayMessage, SessionId}
 import com.worxbend.obsctl.testkit.{FakeObsServer, FakeObsSettings}
@@ -32,6 +32,7 @@ class RelayHeartbeatTest extends UniTest:
         case _: AgentMessage.SessionReady     => awaitData(relay = relay, deadlineNanos = deadlineNanos)
         case _: AgentMessage.ObsStatusChanged => awaitData(relay = relay, deadlineNanos = deadlineNanos)
         case _: AgentMessage.SessionFailed    => throw AssertionError("the session failed to open")
+        case _: AgentMessage.TrustAck         => awaitData(relay = relay, deadlineNanos = deadlineNanos)
         case other                            => throw AssertionError(s"expected the data channel, got $other")
     else relay.nextDataChannel()
 
@@ -46,6 +47,7 @@ class RelayHeartbeatTest extends UniTest:
         control.connect().fold(unreachable => fail(unreachable.detail), _ => ()): Unit
         relay.nextMessage() shouldMatch { case _: AgentMessage.AgentHello => }
         relay.send(message = RelayMessage.Welcome(limits = limits, gatewayCertificates = Set.empty))
+        relay.nextMessage() shouldBe AgentMessage.TrustAck(gatewayCertificates = Set(fingerprint(text = GatewayText)))
         val deadline = System.nanoTime() + (FourIntervals + IntervalMillis) * 1_000_000L
         while System.nanoTime() < deadline do
           relay.nextMessage() shouldBe AgentMessage.Heartbeat
@@ -63,6 +65,8 @@ class RelayHeartbeatTest extends UniTest:
             control.connect().fold(unreachable => fail(unreachable.detail), _ => ()): Unit
             relay.nextMessage() shouldMatch { case _: AgentMessage.AgentHello => }
             relay.send(message = RelayMessage.Welcome(limits = limits, gatewayCertificates = Set.empty))
+            relay.nextMessage() shouldBe
+              AgentMessage.TrustAck(gatewayCertificates = Set(fingerprint(text = GatewayText)))
             val sessionId = SessionId.generate(random = SecureRandom())
             relay.send(message =
               RelayMessage.OpenSession(sessionId = sessionId, rpcVersion = 1, eventSubscriptions = Some(65615L))
