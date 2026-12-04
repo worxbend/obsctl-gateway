@@ -386,7 +386,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `relay/`.
   - Accept: `fingerprint` prints the canonical fingerprint and the expiry date. `cert add` and `cert remove` change only the intended entries and keep comments. A running relay applies the change. Adding a fingerprint that already has another role fails with a clear message.
   - Verify: `./mill relay.test`.
-- [ ] **T3.6 Agent: identity, pinning and trust updates** (M)
+- [x] **T3.6 Agent: identity, pinning and trust updates** (M)
   - Do: the real `GatewayDialer` using the identity file and the pin set, with the default `SSLContext` installed once at start, before the first connection (F17); `trust.yml`; `Welcome` and `TrustUpdate` handled by rule 6 of SPEC 4.3, answered with `TrustAck`; the `trust` command; the expiry warnings of R11.
   - Read: SPEC 4.3 (rule 6), 4.4, 4.5 (Agent pin set), 4.6, R6, R10, R11, the T0.3 and T0.7 notes.
   - Depends: T2.4, T3.2.
