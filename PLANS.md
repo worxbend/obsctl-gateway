@@ -419,7 +419,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `deploy/relay/`, `relay/package.mill`.
   - Accept: both images build and start. `docker run … obsctl-relay check` validates a mounted configuration directory.
   - Verify: the build commands, shown in the task report.
-- [ ] **T4.2 Compose, edge and rotation script** (M) — needs Docker
+- [x] **T4.2 Compose, edge and rotation script** (M) — needs Docker
   - Do: `compose.yaml` with the edge and the relay, publishing only the edge's two ports and mounting the configuration directory; an example `relay.yml`; `deploy/rotate-gateway-cert.sh` for the planned relay rotation; the edge mounts the certificate directory and is reloaded with `SIGUSR1`.
   - Read: SPEC 4.4, 4.5 (Live reload), 4.6, 5, F22, S13, S15, R9, the T0.6 note.
   - Depends: T4.1.
