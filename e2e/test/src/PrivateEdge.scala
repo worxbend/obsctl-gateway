@@ -23,6 +23,10 @@ object PrivateEdge:
   private val StartupTimeout = Duration.ofSeconds(90)
 
   final class Process(container: RelayContainer) extends AutoCloseable:
+    def logs: String =
+      try Option(container.getLogs).getOrElse("")
+      catch case NonFatal(error) => Option(error.getMessage).getOrElse(error.getClass.getSimpleName)
+
     def close(): Unit =
       try container.stop()
       catch case NonFatal(_) => ()

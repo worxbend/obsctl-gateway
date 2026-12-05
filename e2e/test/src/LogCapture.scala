@@ -2,18 +2,27 @@ package com.worxbend.obsctl.e2e
 
 import java.io.{PrintWriter, StringWriter}
 import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.logging.{Handler, Level, Logger, LogRecord}
+import java.util.logging.{Handler, Level, Logger as JulLogger, LogRecord}
 import scala.jdk.CollectionConverters.*
+import wvlet.uni.log.Logger as UniLogger
 
 /** Every record logged anywhere in the JVM while `during` runs: Uni's loggers are `java.util.logging` loggers that
   * pass their records up to the root logger, where this handler listens. Each line holds the logger name, the message,
   * its parameters and the stack trace of its cause, so a secret in any of them is seen.
+  *
+  * The first touch of Uni's logger replaces the root handlers. Attach only after that, or the first stack's lines are
+  * dropped.
   */
 object LogCapture:
+  def attach(handler: Handler): Unit =
+    val _    = UniLogger.rootLogger
+    val root = JulLogger.getLogger("")
+    root.addHandler(handler)
+
   def during[A](body: => A): (A, Vector[String]) =
     val handler = CollectingHandler()
-    val root    = Logger.getLogger("")
-    root.addHandler(handler)
+    val root    = JulLogger.getLogger("")
+    attach(handler)
     try
       val result = body
       (result, handler.lines)

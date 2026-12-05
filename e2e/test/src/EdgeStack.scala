@@ -24,6 +24,23 @@ object EdgeStack:
     case Registered
     case Unregistered
 
+  /** The local edge this process started. Absent when the fixture dials `OBSCTL_STACK_ADDRESS`. */
+  final class Control(paths: Control.Paths, edge: CaddyEdge, relay: PrivateEdge.Process):
+    def configFile: Path = paths.configFile
+
+    def agentDirectory: Path = paths.agentDirectory
+
+    def certificates: Path = paths.certificates
+
+    def reload(): Either[String, String] = edge.reload()
+
+    def relayLog: String = relay.logs
+
+    def edgeLog: String = edge.capturedLogs
+
+  object Control:
+    final case class Paths(configFile: Path, agentDirectory: Path, certificates: Path)
+
   final case class Fixture(
     host:         String,
     tlsPort:      Int,
@@ -34,6 +51,7 @@ object EdgeStack:
     material:     StackFiles.Material,
     fake:         Option[FakeObsServer],
     agentRefusal: Option[String],
+    control:      Option[Control],
   ):
     def tlsUrl: String = s"wss://$host:$tlsPort"
 
@@ -50,6 +68,15 @@ object EdgeStack:
         case Some(address) => addressed(address = address, pin = pin)(body)
         case None          => local(plainEnabled = plainEnabled, pin = pin)(body)
       }
+    }
+
+  /** Starts this process's edge even when `OBSCTL_STACK_ADDRESS` names another one.
+    *
+    * Rotation rewrites certificate files and sends `SIGUSR1`. That is this edge's, not a stack the test did not start.
+    */
+  def runLocal[A](plainEnabled: Boolean)(body: Fixture => A): Either[String, A] =
+    gate.synchronized {
+      local(plainEnabled = plainEnabled, pin = Pin.Registered)(body)
     }
 
   private def local[A](plainEnabled: Boolean, pin: Pin)(body: Fixture => A): Either[String, A] =
@@ -96,7 +123,16 @@ object EdgeStack:
               running.externalAddress.flatMap { relayHost =>
                 PrivateEdge.start(configFile = configFile, networkMode = s"container:${running.containerId}").flatMap {
                   relay =>
-                    Using.resource(relay) { _ =>
+                    Using.resource(relay) { runningRelay =>
+                      val stack = Control(
+                        paths = Control.Paths(
+                          configFile     = configFile,
+                          agentDirectory = directory,
+                          certificates   = held.directory,
+                        ),
+                        edge  = running,
+                        relay = runningRelay,
+                      )
                       serveAgent(
                         directory = directory,
                         material  = material,
@@ -105,6 +141,7 @@ object EdgeStack:
                         relayHost = relayHost,
                         pin       = pin,
                         obsUrl    = fake.url,
+                        stack     = stack,
                       )(body)
                     }
                 }
@@ -123,6 +160,7 @@ object EdgeStack:
     relayHost: String,
     pin:       Pin,
     obsUrl:    String,
+    stack:     Control,
   )(body: Fixture => A): Either[String, A] =
     val pinned = pin match
       case Pin.Registered   => material.relayFingerprint
@@ -148,6 +186,7 @@ object EdgeStack:
             material     = material,
             fake         = Some(fake),
             agentRefusal = None,
+            control      = Some(stack),
           )
           pin match
             case Pin.Registered   => welcomed(control = control).map(_ => body(fixture))
@@ -213,6 +252,7 @@ object EdgeStack:
       material     = material,
       fake         = None,
       agentRefusal = refusal,
+      control      = None,
     )
 
   private def gatewayPassword(environment: Map[String, String]): Either[String, Sensitive[String]] =

@@ -1,10 +1,12 @@
 package com.worxbend.obsctl.e2e
 
+import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.Path
 import java.time.Duration
 import org.testcontainers.containers.{BindMode, GenericContainer}
 import org.testcontainers.containers.wait.strategy.Wait
 import org.testcontainers.utility.DockerImageName
+import scala.annotation.tailrec
 import scala.util.Try
 import scala.util.control.NonFatal
 
@@ -31,6 +33,39 @@ final class CaddyEdge private (container: CaddyContainer, launch: EdgeLaunch) ex
 
   def hostTlsPort: Int = container.getMappedPort(launch.tlsPort)
 
+  /** Stdout and stderr of the edge, unredacted, for the stack log scan. */
+  def capturedLogs: String =
+    try Option(container.getLogs).getOrElse("")
+    catch case NonFatal(error) => Option(error.getMessage).getOrElse(error.getClass.getSimpleName)
+
+  /** `SIGUSR1` with the admin API off. The Caddyfile is unchanged; certificate files are what a reload picks up. */
+  def reload(): Either[String, String] =
+    val seen = CaddyEdge.reloadCount(logs = capturedLogs)
+    signalReload().flatMap { _ =>
+      awaitReload(seen = seen, deadlineMillis = System.currentTimeMillis() + CaddyEdge.ReloadTimeout.toMillis)
+    }
+
+  private def signalReload(): Either[String, Unit] =
+    val command = ProcessBuilder("docker", "kill", "--signal", "USR1", containerId)
+    command.redirectErrorStream(true)
+    try
+      val process = command.start()
+      val text    = String(process.getInputStream.readAllBytes(), UTF_8)
+      val code    = process.waitFor()
+      if code == 0 then Right(())
+      else Left(s"the edge did not accept SIGUSR1 ($code): ${CaddyEdge.redact(logs = text.take(500))}")
+    catch case NonFatal(error) => Left(s"the edge did not accept SIGUSR1: ${error.getClass.getSimpleName}")
+
+  @tailrec
+  private def awaitReload(seen: Int, deadlineMillis: Long): Either[String, String] =
+    val logs = capturedLogs
+    if CaddyEdge.reloadCount(logs = logs) > seen then CaddyEdge.reloadLine(logs = logs)
+    else if System.currentTimeMillis() > deadlineMillis then
+      Left(s"the edge did not reload on SIGUSR1\n${CaddyEdge.redact(logs = logs.takeRight(1500))}")
+    else
+      Thread.sleep(CaddyEdge.ReloadPoll.toMillis)
+      awaitReload(seen = seen, deadlineMillis = deadlineMillis)
+
   /** Address of this namespace on the Docker bridge. The relay does not listen here. */
   def externalAddress: Either[String, String] =
     val settings = container.getContainerInfo.getNetworkSettings
@@ -48,6 +83,9 @@ final class CaddyEdge private (container: CaddyContainer, launch: EdgeLaunch) ex
 
 object CaddyEdge:
   private val StartupTimeout = Duration.ofSeconds(60)
+  private val ReloadTimeout  = Duration.ofSeconds(15)
+  private val ReloadPoll     = Duration.ofMillis(50)
+  private val Reloaded       = "successfully reloaded config from file"
 
   def start(launch: EdgeLaunch): Either[String, CaddyEdge] =
     val container = prepared(launch = launch)
@@ -71,6 +109,12 @@ object CaddyEdge:
       .withEnv("RELAY_PLAIN", s"127.0.0.1:${launch.relayPlainPort}")
       .withEnv("RELAY_TLS", s"127.0.0.1:${launch.relayTlsPort}")
       .waitingFor(Wait.forLogMessage(".*server running.*", 1).withStartupTimeout(StartupTimeout))
+
+  private def reloadLine(logs: String): Either[String, String] =
+    logs.split('\n').findLast(_.contains(Reloaded)).toRight("the reload line disappeared")
+
+  private def reloadCount(logs: String): Int =
+    logs.split('\n').count(_.contains(Reloaded))
 
   private def dump(container: CaddyContainer): String =
     val logs =

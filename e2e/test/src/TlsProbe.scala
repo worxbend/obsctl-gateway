@@ -1,7 +1,9 @@
 package com.worxbend.obsctl.e2e
 
+import com.worxbend.obsctl.kernel.CertificateFingerprint
 import java.net.{InetSocketAddress, Socket}
 import java.nio.charset.StandardCharsets
+import java.security.cert.X509Certificate
 import javax.net.ssl.{SSLContext, SSLSocket}
 import scala.util.control.NonFatal
 
@@ -10,6 +12,18 @@ object TlsProbe:
   val TimeoutMillis: Int = 5000
 
   private val WebSocketKey = "dGhlIHNhbXBsZSBub25jZQ=="
+
+  /** The leaf the edge presented. The caller supplies a new `SSLContext`: JSSE skips the trust manager on a resume. */
+  def presented(host: String, port: Int, context: SSLContext): Either[String, CertificateFingerprint] =
+    val socket = open(context = context)
+    try
+      socket.setSoTimeout(TimeoutMillis)
+      socket.connect(new InetSocketAddress(host, port), TimeoutMillis)
+      prepare(socket = socket)
+      socket.startHandshake()
+      certificate(socket = socket)
+    catch case NonFatal(error) => Left(describe(error = error))
+    finally socket.close()
 
   def handshake(host: String, port: Int, context: SSLContext): Either[String, Unit] =
     val socket = open(context = context)
@@ -81,6 +95,11 @@ object TlsProbe:
       if next != '\r' then builder.append(next.toChar): Unit
       next = in.read()
     builder.toString
+
+  private def certificate(socket: SSLSocket): Either[String, CertificateFingerprint] =
+    socket.getSession.getPeerCertificates.headOption match
+      case Some(seen: X509Certificate) => Right(CertificateFingerprint.of(seen))
+      case _                           => Left("the relay presented no certificate")
 
   private def statusCode(line: String): Either[String, Int] =
     line.split(" ", 3) match
