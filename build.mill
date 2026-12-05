@@ -12,6 +12,7 @@ object Versions {
   val graalVm = "graalvm-community:25" // newest GraalVM line; there is none for JDK 26 or 27
   val uni = "2026.3.18"
   val obsWebSocketClient = "0.3.0"
+  val testcontainers     = "2.0.5"
 }
 
 /** Conventions shared by every module. */
