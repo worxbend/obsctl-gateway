@@ -155,36 +155,14 @@ class StackDoorsTest extends UniTest:
           val before = stack.fake.fold(0)(_.identifiedConnections)
           // The header is the whole trust decision. These callers are outside the private network, so the
           // registered fingerprints must not reach a listener either.
-          outsideGainsNothing(
-            host    = host,
-            port    = port,
-            path    = TunnelProtocol.Routes.Client,
-            headers = Seq(TunnelProtocol.Headers.ClientCert -> stack.material.clientFingerprint.canonical),
-          )
-          outsideGainsNothing(
-            host    = host,
-            port    = port,
-            path    = TunnelProtocol.Routes.Control,
-            headers = Seq(TunnelProtocol.Headers.ClientCert -> stack.material.agentFingerprint.canonical),
-          )
-          outsideGainsNothing(host = host, port = port, path = TunnelProtocol.Routes.Client, headers = Seq.empty)
-          outsideGainsNothing(
-            host    = host,
-            port    = port,
-            path    = TunnelProtocol.Routes.Client,
-            headers = Seq(TunnelProtocol.Headers.ClientCert -> stack.material.strangerFingerprint.canonical),
-          )
-          outsideGainsNothing(
-            host    = host,
-            port    = port,
-            path    = TunnelProtocol.Routes.Client,
-            headers = Seq(TunnelProtocol.Headers.ClientCert -> "sha256:nope"),
-          )
+          outsideRelay(host = host, port = port, material = stack.material)
           stack.fake.foreach(fake => fake.identifiedConnections shouldBe before)
           expectVersion(stack = stack)
         case None =>
-          gainsNothing(host = stack.host, port = 8443)
-          gainsNothing(host = stack.host, port = 8455)
+          // A published relay would answer HTTP here. Connection refused is the only allowed outcome.
+          outsideRelay(host   = stack.host, port = PrivateEdge.RelayTlsPort, material   = stack.material)
+          outsideRelay(host   = stack.host, port = PrivateEdge.RelayPlainPort, material = stack.material)
+          expectVersion(stack = stack)
     }
   }
 
@@ -202,7 +180,8 @@ class StackDoorsTest extends UniTest:
         path    = TunnelProtocol.Routes.Client,
       ) match
         case Right(101) => fail("ws:// opened a session while the plain door was off")
-        case _          => ()
+        case Right(_)   => ()
+        case Left(why)  => fail(s"ws:// did not reach the edge: $why")
       expectVersion(stack = stack)
     }
   }
@@ -263,15 +242,37 @@ class StackDoorsTest extends UniTest:
     TlsProbe.plainUpgrade(host = host, port = port, path = path, headers = headers)
 
   /** An HTTP answer means the caller opened a relay listener. Outside the private network that is a gain. */
+  private def outsideRelay(host: String, port: Int, material: StackFiles.Material): Unit =
+    outsideGainsNothing(
+      host    = host,
+      port    = port,
+      path    = TunnelProtocol.Routes.Client,
+      headers = Seq(TunnelProtocol.Headers.ClientCert -> material.clientFingerprint.canonical),
+    )
+    outsideGainsNothing(
+      host    = host,
+      port    = port,
+      path    = TunnelProtocol.Routes.Control,
+      headers = Seq(TunnelProtocol.Headers.ClientCert -> material.agentFingerprint.canonical),
+    )
+    outsideGainsNothing(host = host, port = port, path = TunnelProtocol.Routes.Client, headers = Seq.empty)
+    outsideGainsNothing(
+      host    = host,
+      port    = port,
+      path    = TunnelProtocol.Routes.Client,
+      headers = Seq(TunnelProtocol.Headers.ClientCert -> material.strangerFingerprint.canonical),
+    )
+    outsideGainsNothing(
+      host    = host,
+      port    = port,
+      path    = TunnelProtocol.Routes.Client,
+      headers = Seq(TunnelProtocol.Headers.ClientCert -> "sha256:nope"),
+    )
+
   private def outsideGainsNothing(host: String, port: Int, path: String, headers: Seq[(String, String)]): Unit =
     plainStatus(host = host, port = port, headers = headers, path = path) match
       case Right(status) => fail(s"$host:$port$path answered HTTP $status to a caller outside the private network")
       case Left(_)       => ()
-
-  private def gainsNothing(host: String, port: Int): Unit =
-    plainStatus(host = host, port = port, headers = Seq.empty, path = TunnelProtocol.Routes.Client) match
-      case Right(101) => fail(s"$host:$port accepted a WebSocket with no registered fingerprint")
-      case _          => ()
 
   private def refusedUpgrade(dial: Either[ObsError, String]): Unit =
     dial match

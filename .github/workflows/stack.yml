@@ -1,0 +1,228 @@
+name: Stack
+
+# S15 on linux/arm64. The runner builds the relay image for its own architecture,
+# starts the Compose stack, and runs the slow end-to-end tests against it.
+# A run of this file does not exist until the workflow is on main.
+on:
+  pull_request:
+  push:
+    branches: [main, "phase-*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stack-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  stack:
+    name: linux/arm64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/mill
+            ~/.cache/coursier
+          key: mill-${{ runner.os }}-${{ hashFiles('mill', 'build.mill', '**/package.mill', '**/package.mill.yaml') }}
+          restore-keys: mill-${{ runner.os }}-
+
+      - name: This runner is arm64
+        run: test "$(uname -m)" = aarch64
+
+      - name: Relay image for this architecture
+        run: |
+          set -euo pipefail
+          ./mill --no-daemon relay.imageBinary
+          docker build \
+            --file deploy/relay/Dockerfile \
+            --build-context binary=out/relay/imageBinary.dest \
+            --tag obsctl-relay:local \
+            deploy/relay
+          test "$(docker image inspect obsctl-relay:local --format '{{.Architecture}}')" = arm64
+
+      - name: Configuration and certificates
+        run: |
+          set -euo pipefail
+          config="${RUNNER_TEMP}/obsctl-config"
+          certs="${RUNNER_TEMP}/obsctl-certs"
+          mkdir -p "$config" "$certs"
+          cp testkit/resources/certs/relay.crt "$certs/relay.crt"
+          cp testkit/resources/certs/relay.key "$certs/relay.key"
+          chmod 644 "$certs/relay.crt"
+          chmod 600 "$certs/relay.key"
+          # The same fixture StackFiles.GatewayPassword uses. Not a deployed secret.
+          printf '%s\n' 'stack-gateway-password' > "$config/gateway_password"
+          chmod 600 "$config/gateway_password"
+          fingerprint() {
+            local output source
+            source="$(cd -- "$(dirname -- "$1")" && pwd -P)/$(basename -- "$1")"
+            output="$(docker run --rm --network none \
+              --volume "${source}:/certificate.crt:ro" \
+              obsctl-relay:local fingerprint /certificate.crt)"
+            printf '%s\n' "${output}" | awk '/^sha256:[0-9a-f]{64}$/ { print; exit }'
+          }
+          relay="$(fingerprint testkit/resources/certs/relay.crt)"
+          agent="$(fingerprint testkit/resources/certs/agent.crt)"
+          client="$(fingerprint testkit/resources/certs/client-a.crt)"
+          python3 - "$config/relay.yml" "$relay" "$agent" "$client" <<'PY'
+          import pathlib, sys
+          path, relay, agent, client = sys.argv[1:]
+          pathlib.Path(path).write_text(
+              "listen:\n"
+              '  host: "0.0.0.0"\n'
+              "  plain: { port: 8455, enabled: false }\n"
+              "  tls:   { port: 8443 }\n"
+              "password_file: gateway_password\n"
+              f'gateway_certificates: [ "{relay}" ]\n'
+              "agent:\n"
+              f'  certificates: [ "{agent}" ]\n'
+              "clients:\n"
+              "  - name: client-a\n"
+              f'    certificates: [ "{client}" ]\n'
+          )
+          PY
+          echo "OBSCTL_CONFIG_DIR=${config}" >> "$GITHUB_ENV"
+          echo "OBSCTL_CERTS_DIR=${certs}" >> "$GITHUB_ENV"
+          echo "OBSCTL_RELAY_IMAGE=obsctl-relay:local" >> "$GITHUB_ENV"
+
+      - name: Start the stack
+        run: |
+          set -euo pipefail
+          # Relay uid is the runner uid, so it can read the mode-600 password and write the config directory.
+          OBSCTL_RELAY_UID="$(id -u)"
+          OBSCTL_RELAY_GID="$(id -g)"
+          export OBSCTL_RELAY_UID OBSCTL_RELAY_GID
+          echo "OBSCTL_RELAY_UID=${OBSCTL_RELAY_UID}" >> "$GITHUB_ENV"
+          echo "OBSCTL_RELAY_GID=${OBSCTL_RELAY_GID}" >> "$GITHUB_ENV"
+          docker compose --file deploy/compose.yaml up -d --wait --wait-timeout 180
+          docker compose --file deploy/compose.yaml port edge 443
+          docker compose --file deploy/compose.yaml port edge 4455
+          if docker compose --file deploy/compose.yaml port relay 8443; then
+            echo "relay port 8443 is published" >&2
+            exit 1
+          fi
+          if docker compose --file deploy/compose.yaml port relay 8455; then
+            echo "relay port 8455 is published" >&2
+            exit 1
+          fi
+          python3 - <<'PY'
+          import socket
+          def accepts(port):
+              sock = socket.socket()
+              sock.settimeout(3)
+              try:
+                  sock.connect(("127.0.0.1", port))
+                  return True
+              except OSError:
+                  return False
+              finally:
+                  sock.close()
+          for port in (443, 4455):
+              if not accepts(port):
+                  raise SystemExit(f"edge port {port} is not reachable")
+          for port in (8443, 8455):
+              if accepts(port):
+                  raise SystemExit(f"relay port {port} is reachable from outside")
+          PY
+
+      - name: Agent on the OBS side of the stack
+        run: |
+          set -euo pipefail
+          # show javaHome is a Mill qref, not a directory. The fork PATH starts with that JDK's bin.
+          # runClasspath entries are qref/ref strings. The path begins at $HOME, $WORKSPACE, or $MILL_OUT.
+          ./mill --no-daemon --ticker false show e2e.test.javaHomePathForkEnv > "${RUNNER_TEMP}/java-home.json"
+          ./mill --no-daemon --ticker false show e2e.test.runClasspath > "${RUNNER_TEMP}/classpath.json"
+          python3 - <<'PY'
+          import json, os, pathlib
+          root = pathlib.Path.cwd()
+          def load_mill(name):
+              text = pathlib.Path(os.environ["RUNNER_TEMP"], name).read_text()
+              decoder = json.JSONDecoder()
+              for index, char in enumerate(text):
+                  if char not in "[{":
+                      continue
+                  try:
+                      value, _ = decoder.raw_decode(text[index:])
+                  except json.JSONDecodeError:
+                      continue
+                  return value
+              raise SystemExit(f"mill show wrote no JSON to {name}")
+          def entry(item):
+              if isinstance(item, dict) and isinstance(item.get("path"), str):
+                  raw = item["path"]
+              elif isinstance(item, str):
+                  raw = item
+                  for marker in ("$HOME", "$WORKSPACE", "$MILL_OUT"):
+                      at = raw.find(marker)
+                      if at >= 0:
+                          raw = raw[at:]
+                          break
+                  else:
+                      if not raw.startswith("/"):
+                          raise SystemExit(f"unexpected classpath entry: {item!r}")
+              else:
+                  raise SystemExit(f"unexpected classpath entry: {item!r}")
+              return (
+                  raw.replace("$HOME", os.environ["HOME"])
+                  .replace("$WORKSPACE", str(root))
+                  .replace("$MILL_OUT", str(root / "out"))
+              )
+          fork = load_mill("java-home.json")
+          if not isinstance(fork, dict) or not isinstance(fork.get("PATH"), str):
+              raise SystemExit("javaHomePathForkEnv has no PATH")
+          java = pathlib.Path(fork["PATH"].split(os.pathsep)[0]) / "java"
+          if not java.is_file():
+              raise SystemExit(f"missing {java}")
+          entries = load_mill("classpath.json")
+          if not isinstance(entries, list):
+              raise SystemExit("runClasspath is not a list")
+          classpath = os.pathsep.join(entry(item) for item in entries)
+          pathlib.Path(os.environ["RUNNER_TEMP"], "stack-agent-cmd").write_text(f"{java}\n{classpath}\n")
+          PY
+          java="$(head -n 1 "${RUNNER_TEMP}/stack-agent-cmd")"
+          classpath="$(tail -n 1 "${RUNNER_TEMP}/stack-agent-cmd")"
+          export OBSCTL_STACK_ADDRESS=127.0.0.1:443:4455
+          "$java" -cp "$classpath" com.worxbend.obsctl.e2e.StackAgent \
+            > "${RUNNER_TEMP}/stack-agent.log" 2>&1 &
+          echo $! > "${RUNNER_TEMP}/stack-agent.pid"
+          ready=0
+          for _ in $(seq 1 90); do
+            if grep -q "stack-agent: the relay welcomed the agent" "${RUNNER_TEMP}/stack-agent.log"; then
+              ready=1
+              break
+            fi
+            if ! kill -0 "$(cat "${RUNNER_TEMP}/stack-agent.pid")" 2>/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          if [[ "$ready" != 1 ]]; then
+            cat "${RUNNER_TEMP}/stack-agent.log" >&2
+            echo "the agent was not welcomed" >&2
+            exit 1
+          fi
+
+      - name: Slow tests against the stack
+        run: OBSCTL_SLOW=1 OBSCTL_STACK_ADDRESS=127.0.0.1:443:4455 OBSCTL_GATEWAY_PASSWORD=stack-gateway-password ./mill --no-daemon e2e.test
+
+      - name: Stop the stack
+        if: always()
+        run: |
+          set -euo pipefail
+          if [[ -f "${RUNNER_TEMP}/stack-agent.pid" ]]; then
+            kill "$(cat "${RUNNER_TEMP}/stack-agent.pid")" || true
+          fi
+          if [[ -n "${OBSCTL_CONFIG_DIR:-}" && -n "${OBSCTL_CERTS_DIR:-}" ]]; then
+            OBSCTL_RELAY_UID="$(id -u)"
+            OBSCTL_RELAY_GID="$(id -g)"
+            export OBSCTL_RELAY_UID OBSCTL_RELAY_GID
+            docker compose --file deploy/compose.yaml down --timeout 20 || true
+          fi

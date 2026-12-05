@@ -79,6 +79,30 @@ object EdgeStack:
       local(plainEnabled = plainEnabled, pin = Pin.Registered)(body)
     }
 
+  /** An agent this process attached to an edge it did not start. No passwords. */
+  final case class Attached(
+    host:           String,
+    tlsPort:        Int,
+    agentDirectory: Path,
+    material:       StackFiles.Material,
+  )
+
+  /** Holds the process-wide TLS gate until `body` returns. The agent reconnects inside that window. */
+  def withAttached[A](address: EdgeAddress)(body: Attached => A): Either[String, A] =
+    gate.synchronized {
+      StackFiles.load().flatMap { material =>
+        val directory = Files.createTempDirectory("obsctl-attached")
+        val fake      = FakeObsServer.start(settings =
+          FakeObsSettings.withPassword(password = Sensitive(StackFiles.ObsPassword))
+        )
+        try
+          attach(address = address, material = material, directory = directory, obsUrl = fake.url)(body)
+        finally
+          fake.close()
+          StackFiles.deleteTree(directory = directory)
+      }
+    }
+
   private def local[A](plainEnabled: Boolean, pin: Pin)(body: Fixture => A): Either[String, A] =
     StackFiles.load().flatMap { material =>
       val directory = Files.createTempDirectory("obsctl-edge")
@@ -192,6 +216,32 @@ object EdgeStack:
             case Pin.Registered   => welcomed(control = control).map(_ => body(fixture))
             case Pin.Unregistered =>
               Right(body(fixture.copy(agentRefusal = refusalOf(control = control))))
+        }
+      }
+    }
+
+  private def attach[A](address: EdgeAddress, material: StackFiles.Material, directory: Path, obsUrl: String)(
+    body: Attached => A
+  ): Either[String, A] =
+    writeAgent(
+      directory   = directory,
+      material    = material,
+      gatewayHost = address.host,
+      gatewayPort = address.tlsPort,
+      pin         = material.relayFingerprint,
+      obsUrl      = obsUrl,
+    ).flatMap { agentConfig =>
+      openAgent(config = agentConfig).flatMap { design =>
+        design.withSession { agentSession =>
+          val control = agentSession.build[RelayControl]
+          welcomed(control = control).map { _ =>
+            body(Attached(
+              host           = address.host,
+              tlsPort        = address.tlsPort,
+              agentDirectory = directory,
+              material       = material,
+            ))
+          }
         }
       }
     }

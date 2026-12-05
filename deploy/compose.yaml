@@ -1,0 +1,33 @@
+# One command starts the edge and the relay. Only the edge is published (R9, S15).
+# The relay listens on the Compose network. Do not add ports to it.
+# Keep the edge image equal to deploy/caddy/image.
+name: obsctl-gateway
+
+services:
+  edge:
+    image: caddy:2.11.9-alpine
+    environment:
+      PLAIN_PORT: "4455"
+      TLS_PORT: "443"
+      RELAY_PLAIN: relay:8455
+      RELAY_TLS: relay:8443
+    ports:
+      - "${OBSCTL_EDGE_TLS_PORT:-443}:443"
+      - "${OBSCTL_EDGE_PLAIN_PORT:-4455}:4455"
+    volumes:
+      # Directory, not the certificate files: SIGUSR1 must see the replaced inode (F22).
+      - ${OBSCTL_CERTS_DIR:?set OBSCTL_CERTS_DIR to the certificate directory}:/certs:ro
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      relay:
+        condition: service_healthy
+
+  relay:
+    image: ${OBSCTL_RELAY_IMAGE:-obsctl-relay:local}
+    # The image user is uid 1000. The host that owns the mounts may not be.
+    # A missing id fails configuration. Do not default this to 1000.
+    user: "${OBSCTL_RELAY_UID:?set OBSCTL_RELAY_UID}:${OBSCTL_RELAY_GID:?set OBSCTL_RELAY_GID}"
+    command: ["run", "--config", "/etc/obsctl/relay.yml"]
+    volumes:
+      # Directory, not the file: cert add renames a temporary file into place (SPEC 4.5).
+      - ${OBSCTL_CONFIG_DIR:?set OBSCTL_CONFIG_DIR to the configuration directory}:/etc/obsctl

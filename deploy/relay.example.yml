@@ -1,0 +1,27 @@
+# Copy to relay.yml. Write the gateway password in the password_file beside it.
+# This file has no password and no private key. The digests are placeholders.
+# 0.0.0.0 is required on the Compose network: the edge connects to the service
+# name, and a listener on 127.0.0.1 inside the container is not that network.
+listen:
+  host: 0.0.0.0
+  plain: { port: 8455, enabled: true }   # false switches ws:// off
+  tls:   { port: 8443 }
+password_file: gateway_password
+gateway_certificates:                    # the relay's own certificate; sent to the agent as its pin set
+  - sha256:3f9a000000000000000000000000000000000000000000000000000000000000
+agent:
+  certificates: [ "sha256:77c1000000000000000000000000000000000000000000000000000000000000" ]
+clients:
+  - name: laptop
+    certificates: [ "sha256:b21e000000000000000000000000000000000000000000000000000000000000" ]
+allowed_addresses: []                    # CIDR list for clients; empty allows every address
+limits:
+  max_sessions: 16
+  max_pending_handshakes: 32
+  max_message_bytes: 4194304
+  identify_timeout_ms: 5000
+  session_open_timeout_ms: 2000
+  ping_interval_ms: 5000
+  write_timeout_ms: 5000
+  shutdown_timeout_ms: 5000
+lockout: { failures: 5, window_s: 60, duration_s: 60 }
