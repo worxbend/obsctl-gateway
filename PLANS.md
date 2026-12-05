@@ -1,6 +1,6 @@
 # Plan: obsctl-gateway
 
-**Status: approved 2026-11-28. Phase 3 tasks are done. Checkpoint 3 is waiting on the owner (see `docs/checkpoints/CP3.md`). Checkpoint 2 passed 2026-12-04. Checkpoint 1 was approved 2026-11-30 without the live OBS check; R2 stays open until that check.**
+**Status: approved 2026-11-28. Phase 4 is current. Checkpoint 3 was approved when the owner said resume (see `docs/checkpoints/CP3.md`). Checkpoint 2 passed 2026-12-04. Checkpoint 1 was approved 2026-11-30 without the live OBS check; R2 stays open until that check.**
 
 [GOALS.md](GOALS.md) says why; [SPEC.md](SPEC.md) says what. This file says in which order, and how
 agents work it. Task ids, spec section numbers (`SPEC 4.2`), findings (`F5`), decisions (`D6`), risks
@@ -408,7 +408,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Accept: S12, S13, and S8 for the stack runs.
   - Verify: `OBSCTL_SLOW=1 ./mill e2e.test`.
 
-- [ ] **CP3** — owner checkpoint. The owner runs the local stack and rotates a client certificate and the relay certificate with the documented commands. Waiting 2026-12-05. See `docs/checkpoints/CP3.md`.
+- [x] **CP3** — owner checkpoint. The owner runs the local stack and rotates a client certificate and the relay certificate with the documented commands. Approved when the owner said resume. See `docs/checkpoints/CP3.md`.
 
 ### Phase 4: Packaging and deployment
 

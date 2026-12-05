@@ -1,6 +1,6 @@
 # Checkpoint 3: certificates through Caddy
 
-Date: 2026-12-05. Owner checkpoint. Phase 4 does not start until the owner approves.
+Date: 2026-12-05. Owner checkpoint. Approved when the owner said resume. Phase 4 starts.
 
 The live OBS check from checkpoint 1 was still not run. R2 stays open until it is.
 
