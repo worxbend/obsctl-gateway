@@ -1,0 +1,8 @@
+#!/bin/sh
+# The entrypoint is already `obsctl-relay`. A caller who repeats that name
+# (`docker run IMAGE obsctl-relay check`) still reaches the command.
+set -eu
+if [ "${1:-}" = "obsctl-relay" ]; then
+  shift
+fi
+exec /usr/local/lib/obsctl-relay/obsctl-relay "$@"

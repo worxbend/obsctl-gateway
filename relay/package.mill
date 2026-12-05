@@ -8,6 +8,13 @@ object `package` extends build.ObsctlScalaModule {
   def moduleDeps = Seq(build.kernel, build.protocol.obs, build.protocol.tunnel)
   def mainClass = Some("com.worxbend.obsctl.relay.Main")
 
+  /** Shell-prefixed assembly. The image copies this name; Mill's default is `out.jar`. */
+  def imageBinary: T[PathRef] = Task {
+    val binary = Task.dest / "obsctl-relay"
+    os.copy(from = assembly().path, to = binary)
+    PathRef(binary)
+  }
+
   object test extends UniTests {
     // `protocol.obs.test` holds the client handshake fixtures of SPEC 10.
     def moduleDeps = super.moduleDeps ++ Seq(build.testkit, build.protocol.obs.test)
