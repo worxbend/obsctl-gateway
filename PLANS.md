@@ -412,7 +412,7 @@ One client session over the plain door, from a real client library to a fake OBS
 
 ### Phase 4: Packaging and deployment
 
-- [ ] **T4.1 Relay image** (S)
+- [x] **T4.1 Relay image** (S)
   - Do: a Dockerfile for the relay on a pinned Temurin base, non-root, with a health check on `/healthz`, built for linux/arm64 and linux/amd64; `obsctl-relay` as the entry point so its commands run in the container.
   - Read: SPEC 4.4 (Health), 4.5, 6, D13.
   - Depends: CP3.
