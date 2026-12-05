@@ -393,7 +393,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `agent/`.
   - Accept: against a local TLS test server the agent connects only when the server certificate is in its pin set, and presents its identity. A valid `TrustUpdate` is stored, acknowledged and survives a restart; an empty one, or one without the current connection's certificate, is refused and acknowledged with the old set. `trust` adds a pin; `trust --replace` replaces the set; a running agent follows a changed `trust.yml` within 5 s.
   - Verify: `./mill agent.test`.
-- [ ] **T3.7 Stack test: doors and trust** (M) — needs Docker
+- [x] **T3.7 Stack test: doors and trust** (M) — needs Docker
   - Do: the Caddyfile for both doors, starting from the one in the T0.6 note; a stack fixture that runs Caddy in a container in front of the relay, with the agent and a real client library using certificates, and that targets an already running stack when `OBSCTL_STACK_ADDRESS` is set.
   - Read: SPEC 4.4, 10 (Stack), S9–S11, R9, the T0.3, T0.4 and T0.6 notes.
   - Depends: T3.5, T3.6.
