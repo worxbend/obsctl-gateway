@@ -1,0 +1,13 @@
+# Example agent configuration (SPEC 4.5). The digest there is shortened; this one is 64 hex digits so the
+# configuration reader accepts it. Copy this file unchanged. The identity password is the file named below,
+# and the OBS password is the environment variable named below. Neither secret is in this file.
+gateway:
+  host: 203.0.113.10
+  port: 443
+  certificates: [ "sha256:3f9a000000000000000000000000000000000000000000000000000000000000" ] # first pin set; used until the agent has stored one of its own
+identity:
+  file: agent.p12                        # the agent's certificate and private key (PKCS#12)
+  password_file: agent.p12.pass
+obs:
+  url: ws://127.0.0.1:4455
+  password_env: OBS_WEBSOCKET_PASSWORD

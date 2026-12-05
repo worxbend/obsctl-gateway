@@ -11,7 +11,32 @@ object `package` extends build.ObsctlScalaModule, NativeImageModule {
   def jvmVersion = build.Versions.graalVm
   def nativeImageOptions = Seq("--no-fallback")
 
+  /** The only agent version. `AgentRelease.Version` is this string, written into generated sources. */
+  def agentVersion: T[String] = "0.1.0"
+
+  def generatedSources: T[Seq[PathRef]] = Task {
+    val version = agentVersion()
+    if version.isBlank then throw IllegalArgumentException("agentVersion is blank")
+    os.write(
+      Task.dest / "BuildVersion.scala",
+      """package com.worxbend.obsctl.agent.domain
+        |
+        |/** Written from `agentVersion` in `agent/package.mill`. */
+        |private[domain] object BuildVersion:
+        |  val Text: String = """.stripMargin + quoted(version) + "\n"
+    )
+    Seq(PathRef(Task.dest))
+  }
+
   object test extends UniTests {
     def moduleDeps = super.moduleDeps ++ Seq(build.testkit)
   }
+
+  private def quoted(text: String): String =
+    val body = text.flatMap {
+      case '\\' => "\\\\"
+      case '"'  => "\\\""
+      case c    => c.toString
+    }
+    "\"" + body + "\""
 }

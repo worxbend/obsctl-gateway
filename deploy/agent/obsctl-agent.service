@@ -1,0 +1,18 @@
+# systemd user unit. Install the example configuration and the native binary, then enable the unit:
+#   mkdir -p ~/.config/obsctl-agent ~/.config/systemd/user ~/.local/bin
+#   cp deploy/agent/config.yml ~/.config/obsctl-agent/config.yml
+#   install -m 0755 <native-image> ~/.local/bin/obsctl-agent
+#   cp deploy/agent/obsctl-agent.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now obsctl-agent
+# The identity password stays in the file named by the example. OBS_WEBSOCKET_PASSWORD is not set here.
+[Unit]
+Description=obsctl agent
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/obsctl-agent run --config %h/.config/obsctl-agent/config.yml
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

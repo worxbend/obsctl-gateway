@@ -1,0 +1,84 @@
+name: Agent
+
+# Native images for the two agent targets (S14). Each runner builds on its own platform, starts the
+# binary with no JDK on PATH, and runs `trust` against deploy/agent/config.yml.
+on:
+  pull_request:
+  push:
+    branches: [main, "phase-*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  native-image:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86_64
+            os: ubuntu-24.04
+            expected: Linux-x86_64
+          - name: macOS arm64
+            os: macos-15
+            expected: Darwin-arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Mill downloads its own launcher, JDK, GraalVM and dependencies; keep them between runs.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/mill
+            ~/.cache/coursier
+          key: mill-${{ runner.os }}-${{ hashFiles('mill', 'build.mill', '**/package.mill', '**/package.mill.yaml') }}
+          restore-keys: mill-${{ runner.os }}-
+
+      - name: C compiler and zlib
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --yes build-essential zlib1g-dev
+
+      - name: Native image
+        run: ./mill agent.nativeImage
+
+      - name: Start the binary and run trust
+        run: |
+          set -eu
+          test "$(uname -s)-$(uname -m)" = "${{ matrix.expected }}"
+          bin="$PWD/out/agent/nativeImage.dest/native-executable"
+          test -x "$bin"
+          if [ "$(uname -s)" = Linux ]; then
+            ldd "$bin"
+            if ldd "$bin" | grep -q libjvm; then
+              echo "binary is linked to libjvm" >&2
+              exit 1
+            fi
+          else
+            otool -L "$bin"
+            if otool -L "$bin" | grep -q libjvm; then
+              echo "binary is linked to libjvm" >&2
+              exit 1
+            fi
+          fi
+          work="$(mktemp -d)"
+          mkdir -p "$work/bin"
+          cp deploy/agent/config.yml "$work/config.yml"
+          # Created here, not stored in the repo. The reader requires both; neither is a real secret.
+          printf '%s\n' 'yyyyyyyyyyyyyyyy' > "$work/agent.p12.pass"
+          chmod 600 "$work/agent.p12.pass"
+          export OBS_WEBSOCKET_PASSWORD=xxxxxxxxxxxxxxxx
+          pin=sha256:abababababababababababababababababababababababababababababababab
+          # PATH has no java. JAVA_HOME is unset. The binary is an absolute path.
+          env -u JAVA_HOME PATH="$work/bin" "$bin" --help
+          env -u JAVA_HOME PATH="$work/bin" "$bin" trust --replace "$pin" --config "$work/config.yml" | grep -F "$pin"
+          rm -rf "$work"
