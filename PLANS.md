@@ -426,7 +426,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `deploy/compose.yaml`, `deploy/relay.example.yml`, `deploy/rotate-gateway-cert.sh`, `deploy/caddy/`, `e2e/`, `.github/workflows/stack.yml`.
   - Accept: S15 with the linux/amd64 image locally and with the linux/arm64 image on an arm64 CI runner. The rotation script completes S13 against the Compose stack and stops before touching the edge when the `trust_ack` line is missing.
   - Verify: `OBSCTL_SLOW=1 OBSCTL_STACK_ADDRESS=<address> ./mill e2e.test`; link to the arm64 CI run.
-- [ ] **T4.3 Agent release** (M)
+- [x] **T4.3 Agent release** (M)
   - Do: the agent's version comes from the build, replacing the constant in `AgentRelease`; native images built in CI on Linux x86_64 and macOS arm64 runners; a systemd user unit and a launchd agent; an example `config.yml`.
   - Read: SPEC 4.5, 6, S14, the T0.7 note.
   - Depends: CP3.
