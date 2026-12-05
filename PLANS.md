@@ -433,7 +433,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `agent/package.mill`, `deploy/agent/`, `.github/workflows/agent.yml`.
   - Accept: S14, with each binary proven by a CI run that starts it and runs `trust`.
   - Verify: `./mill agent.nativeImage`; links to the CI runs.
-- [ ] **T4.4 Runbook** (S)
+- [x] **T4.4 Runbook** (S)
   - Do: instance and OCI security list (ports 443 and 4455); creating the certificates; first start; installing the agent; connecting each client; every procedure of SPEC 4.6; upgrading; a regular check of the pins no update tool covers (the JDK, GraalVM and the Mill launcher).
   - Read: SPEC 4.4–4.6, 5.
   - Depends: T4.2, T4.3.
