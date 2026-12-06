@@ -1,0 +1,105 @@
+name: README
+
+# Runs every shell block in the README quick start on a new ubuntu-24.04 runner.
+# A run of this file does not exist until the workflow is on main.
+on:
+  pull_request:
+  push:
+    branches: [main, "phase-*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: readme-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  quick-start:
+    name: Quick start
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/mill
+            ~/.cache/coursier
+          key: mill-${{ runner.os }}-${{ hashFiles('mill', 'build.mill', '**/package.mill', '**/package.mill.yaml') }}
+          restore-keys: mill-${{ runner.os }}-
+
+      - name: Quick start commands
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import pathlib
+
+          readme = pathlib.Path("README.md").read_text(encoding="utf-8").splitlines()
+          in_quick_start = False
+          fence = None
+          block = []
+          blocks = []
+          for line in readme:
+              if fence is None and not in_quick_start:
+                  if line == "## Quick start":
+                      in_quick_start = True
+                  continue
+              if fence is None and line.startswith("## "):
+                  break
+              if line.startswith("```"):
+                  if fence is None:
+                      language = line.removeprefix("```").strip()
+                      fence = "take" if language == "bash" else "skip"
+                      block = []
+                      continue
+                  if fence == "take":
+                      blocks.append("\n".join(block))
+                  fence = None
+                  block = []
+                  continue
+              if fence is not None:
+                  block.append(line)
+          if fence is not None:
+              raise SystemExit("quick start fence was not closed")
+          if not blocks:
+              raise SystemExit("quick start has no shell blocks")
+          script = "\n".join(blocks) + "\n"
+          required = (
+              "./mill --no-daemon relay.imageBinary",
+              "--tag obsctl-relay:local",
+              'export OBSCTL_RELAY_UID="$(id -u)"',
+              'export OBSCTL_RELAY_GID="$(id -g)"',
+              "export OBSCTL_RELAY_IMAGE=obsctl-relay:local",
+              "docker compose --file deploy/compose.yaml config",
+              "docker compose --file deploy/compose.yaml up -d --wait --wait-timeout 180",
+          )
+          missing = [snippet for snippet in required if snippet not in script]
+          if missing:
+              raise SystemExit("quick start is missing: " + ", ".join(missing))
+          destination = pathlib.Path(os.environ["RUNNER_TEMP"]) / "quick-start.sh"
+          destination.write_text(script, encoding="utf-8")
+          PY
+          cleanup() {
+            exit_code=$?
+            if [[ -n "${OBSCTL_CONFIG_DIR:-}" && -n "${OBSCTL_CERTS_DIR:-}" && -n "${OBSCTL_RELAY_UID:-}" && -n "${OBSCTL_RELAY_GID:-}" ]]; then
+              if [[ "$exit_code" -ne 0 ]]; then
+                docker compose --file deploy/compose.yaml logs --no-color || true
+              fi
+              docker compose --file deploy/compose.yaml down --timeout 20 || true
+            fi
+            case "${OBSCTL_CONFIG_DIR:-}" in
+              "$HOME"/*|"${RUNNER_TEMP:-}"/*) rm -rf -- "$OBSCTL_CONFIG_DIR" ;;
+            esac
+            case "${OBSCTL_CERTS_DIR:-}" in
+              "$HOME"/*|"${RUNNER_TEMP:-}"/*) rm -rf -- "$OBSCTL_CERTS_DIR" ;;
+            esac
+            exit "$exit_code"
+          }
+          trap cleanup EXIT
+          # One shell: later blocks use the exports and files from earlier blocks.
+          source "${RUNNER_TEMP}/quick-start.sh"
