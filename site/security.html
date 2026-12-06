@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Security — obsctl-gateway</title>
+<meta name="description" content="Plain door, TLS door, unpublished relay ports, pinned fingerprints, and the OBS password stays on the OBS host.">
+<meta name="color-scheme" content="dark light">
+<link rel="canonical" href="https://worxbend.github.io/obsctl-gateway/security.html">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip-link" href="#content">Skip to content</a>
+<header>
+<nav class="nav" aria-label="Pages">
+  <a class="brand" href="index.html">obsctl<span>-gateway</span></a>
+  <a href="overview.html">Overview</a>
+  <a href="deploy.html">Deploy</a>
+  <a href="agent.html">Agent</a>
+  <a href="clients.html">Clients</a>
+  <a href="certificates.html">Certificates</a>
+  <a href="security.html" aria-current="page">Security</a>
+</nav>
+</header>
+<main id="content" class="wrap">
+  <h1>Security</h1>
+  <p>The plain door is <code>ws://&lt;public-ip&gt;:4455</code>. Clients send the gateway password and no client certificate. Traffic on that path can be read and altered.</p>
+  <p>The TLS door is <code>wss://&lt;public-ip&gt;:443</code>. It requires a client certificate and the gateway password. The edge terminates TLS. The relay accepts the caller only when the fingerprint is registered.</p>
+  <p>Relay ports 8443 and 8455 stay on the Compose network. Do not publish them. The image health check calls <code>127.0.0.1:8443</code>. Operators do not open that port.</p>
+  <p>Trust is a pinned SHA-256 fingerprint in both directions. The agent accepts only its pinned relay certificates. The relay accepts only registered agent and client fingerprints.</p>
+  <p>The OBS password stays on the OBS host, in <code>OBS_WEBSOCKET_PASSWORD</code>. It is never sent to the relay.</p>
+  <p>No page on this site contains a password or a private key. Set secrets with <code>read -r -s</code> and do not print them. Procedures are in <a href="https://github.com/worxbend/obsctl-gateway/blob/main/docs/runbook.md">docs/runbook.md</a>.</p>
+</main>
+<footer>
+  <a href="https://github.com/worxbend/obsctl-gateway">worxbend/obsctl-gateway</a>
+  ·
+  <a href="https://github.com/worxbend/obsctl-gateway/blob/main/docs/runbook.md">docs/runbook.md</a>
+</footer>
+</body>
+</html>

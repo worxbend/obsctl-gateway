@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overview — obsctl-gateway</title>
+<meta name="description" content="Clients reach one OBS through an edge and a relay. The agent on the OBS host opens the tunnel back.">
+<meta name="color-scheme" content="dark light">
+<link rel="canonical" href="https://worxbend.github.io/obsctl-gateway/overview.html">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip-link" href="#content">Skip to content</a>
+<header>
+<nav class="nav" aria-label="Pages">
+  <a class="brand" href="index.html">obsctl<span>-gateway</span></a>
+  <a href="overview.html" aria-current="page">Overview</a>
+  <a href="deploy.html">Deploy</a>
+  <a href="agent.html">Agent</a>
+  <a href="clients.html">Clients</a>
+  <a href="certificates.html">Certificates</a>
+  <a href="security.html">Security</a>
+</nav>
+</header>
+<main id="content" class="wrap">
+  <h1>Overview</h1>
+  <p>Several clients talk to one OBS. The relay sits in the middle. The agent runs on the OBS host and dials out, so OBS does not listen on the public network.</p>
+  <pre class="diagram" aria-label="Topology"><code>clients
+  |  ws://&lt;public-ip&gt;:4455    or    wss://&lt;public-ip&gt;:443
+  v
+edge          published 443 and 4455
+  |
+  v
+relay         8443 and 8455, Compose network only
+  ^
+  |
+agent         on the OBS host
+  |
+  v
+OBS           ws://127.0.0.1:4455</code></pre>
+  <p>After the OBS <code>Identified</code> message, frames pass through byte for byte. Each client session has its own OBS connection. There is no API server, no UI, no database, and no user accounts. Each process has one configuration file.</p>
+  <p>Trust is a pinned certificate fingerprint in both directions. The OBS password stays on the OBS host. See <a href="security.html">Security</a>.</p>
+  <h2>Follow these pages</h2>
+  <ol>
+    <li><a href="deploy.html">Deploy</a> the local Compose stack. The OCI instance and security list are in <a href="https://github.com/worxbend/obsctl-gateway/blob/main/docs/runbook.md">docs/runbook.md</a>.</li>
+    <li><a href="certificates.html">Certificates</a> for the relay and the agent, then the six rotations.</li>
+    <li><a href="agent.html">Agent</a> on the machine that runs OBS.</li>
+    <li><a href="clients.html">Clients</a> over <code>ws://&lt;public-ip&gt;:4455</code> with the gateway password. None of them send a client certificate.</li>
+  </ol>
+</main>
+<footer>
+  <a href="https://github.com/worxbend/obsctl-gateway">worxbend/obsctl-gateway</a>
+  ·
+  <a href="https://github.com/worxbend/obsctl-gateway/blob/main/docs/runbook.md">docs/runbook.md</a>
+</footer>
+</body>
+</html>

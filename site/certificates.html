@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Certificates — obsctl-gateway</title>
+<meta name="description" content="Create relay and agent certificates, add a TLS client, and run the six rotations.">
+<meta name="color-scheme" content="dark light">
+<link rel="canonical" href="https://worxbend.github.io/obsctl-gateway/certificates.html">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip-link" href="#content">Skip to content</a>
+<header>
+<nav class="nav" aria-label="Pages">
+  <a class="brand" href="index.html">obsctl<span>-gateway</span></a>
+  <a href="overview.html">Overview</a>
+  <a href="deploy.html">Deploy</a>
+  <a href="agent.html">Agent</a>
+  <a href="clients.html">Clients</a>
+  <a href="certificates.html" aria-current="page">Certificates</a>
+  <a href="security.html">Security</a>
+</nav>
+</header>
+<main id="content" class="wrap">
+  <h1>Certificates</h1>
+  <p><code>deploy/certs/new-cert.sh</code> writes <code>&lt;name&gt;.key</code>, <code>&lt;name&gt;.crt</code> and <code>&lt;name&gt;.p12</code>. It refuses to overwrite. The relay role requires an IPv4 SAN. Agent and client take no address. The edge reads <code>/certs/relay.crt</code> and <code>/certs/relay.key</code>, so the relay name is <code>relay</code> and the directory is mounted, not the files.</p>
+  <p>Use the exports on <a href="deploy.html">Deploy</a>. <code>OBSCTL_PKCS12_PASSWORD</code> is set with <code>read -r -s</code>. Never print it. No command below contains a password or a private key. The OCI host steps assume that host. The security list is only in <a href="https://github.com/worxbend/obsctl-gateway/blob/main/docs/runbook.md">docs/runbook.md</a>.</p>
+  <h2>Create the relay and agent certificates</h2>
+  <ol class="steps">
+    <li><code>install -d -m 700 -- "$OBSCTL_CONFIG_DIR"</code></li>
+    <li><code>install -d -m 755 -- "$OBSCTL_CERTS_DIR"</code></li>
+    <li><code>read -r -s OBSCTL_PKCS12_PASSWORD</code> then <code>export OBSCTL_PKCS12_PASSWORD</code></li>
+    <li><code>work="$(mktemp -d)"</code></li>
+    <li><code>deploy/certs/new-cert.sh relay relay "$work" "$OBSCTL_PUBLIC_IPV4"</code></li>
+    <li><code>install -m 644 -- "$work/relay.crt" "$OBSCTL_CERTS_DIR/relay.crt"</code></li>
+    <li><code>install -m 600 -- "$work/relay.key" "$OBSCTL_CERTS_DIR/relay.key"</code></li>
+    <li><code>rm -rf -- "$work"</code></li>
+    <li><code>unset OBSCTL_PKCS12_PASSWORD</code></li>
+    <li>On the OBS host, from a checkout: <code>install -d -m 700 -- "${HOME}/.config/obsctl-agent"</code>. A name is one path segment of letters, digits, <code>.</code>, <code>_</code> or <code>-</code>.</li>
+    <li><code>read -r -s OBSCTL_PKCS12_PASSWORD</code> then <code>export OBSCTL_PKCS12_PASSWORD</code></li>
+    <li><code>deploy/certs/new-cert.sh agent agent "${HOME}/.config/obsctl-agent"</code></li>
+    <li><pre><code>umask 077 &amp;&amp; printf '%s\n' "$OBSCTL_PKCS12_PASSWORD" &gt; "${HOME}/.config/obsctl-agent/agent.p12.pass" &amp;&amp; chmod 600 "${HOME}/.config/obsctl-agent/agent.p12.pass" &amp;&amp; unset OBSCTL_PKCS12_PASSWORD</code></pre></li>
+    <li><code>scp "${HOME}/.config/obsctl-agent/agent.crt" &lt;oci-user&gt;@&lt;oci-host&gt;:&lt;OBSCTL_CONFIG_DIR&gt;/agent.crt</code>. Do not copy <code>agent.key</code>, <code>agent.p12</code> or <code>agent.p12.pass</code>.</li>
+  </ol>
+  <p>Then <a href="deploy.html">first start</a>, which fingerprints both certificates and deletes the copied <code>agent.crt</code> from the config directory.</p>
+  <h2>A TLS client</h2>
+  <p>The five <a href="clients.html">ws:// clients</a> do not send a certificate. A TLS client that does:</p>
+  <ol class="steps">
+    <li>On that client: <code>read -r -s OBSCTL_PKCS12_PASSWORD</code> then <code>export OBSCTL_PKCS12_PASSWORD</code></li>
+    <li><code>deploy/certs/new-cert.sh client &lt;name&gt; &lt;output-directory&gt;</code></li>
+    <li><code>umask 077 &amp;&amp; printf '%s\n' "$OBSCTL_PKCS12_PASSWORD" &gt; &lt;output-directory&gt;/&lt;name&gt;.p12.pass &amp;&amp; chmod 600 &lt;output-directory&gt;/&lt;name&gt;.p12.pass &amp;&amp; unset OBSCTL_PKCS12_PASSWORD</code></li>
+    <li><code>scp &lt;output-directory&gt;/&lt;name&gt;.crt &lt;oci-user&gt;@&lt;oci-host&gt;:&lt;OBSCTL_CONFIG_DIR&gt;/&lt;name&gt;.crt</code></li>
+    <li><code>docker compose --file deploy/compose.yaml exec -T relay obsctl-relay cert add --client &lt;name&gt; "/etc/obsctl/&lt;name&gt;.crt" --config /etc/obsctl/relay.yml</code></li>
+    <li><code>rm -f -- "$OBSCTL_CONFIG_DIR/&lt;name&gt;.crt"</code></li>
+    <li>Edit the TLS client's configuration: URL <code>wss://&lt;public-ip&gt;:443</code>, certificate <code>&lt;output-directory&gt;/&lt;name&gt;.p12</code>, password file <code>&lt;output-directory&gt;/&lt;name&gt;.p12.pass</code>, gateway password, pin the relay <code>sha256:</code> line from first start step 3.</li>
+  </ol>
+  <h2>Rotation</h2>
+  <p>Commands run on the OCI host unless the step says OBS host. <code>docker compose exec</code> uses the exports on <a href="deploy.html">Deploy</a>.</p>
+  <h3>1. A client certificate</h3>
+  <ol class="steps">
+    <li>On the client host: <code>read -r -s OBSCTL_PKCS12_PASSWORD</code> then <code>export OBSCTL_PKCS12_PASSWORD</code></li>
+    <li><code>deploy/certs/new-cert.sh client &lt;file-name&gt; &lt;output-directory&gt;</code></li>
+    <li><code>umask 077 &amp;&amp; printf '%s\n' "$OBSCTL_PKCS12_PASSWORD" &gt; &lt;output-directory&gt;/&lt;file-name&gt;.p12.pass &amp;&amp; chmod 600 &lt;output-directory&gt;/&lt;file-name&gt;.p12.pass &amp;&amp; unset OBSCTL_PKCS12_PASSWORD</code></li>
+    <li><code>scp &lt;output-directory&gt;/&lt;file-name&gt;.crt &lt;oci-user&gt;@&lt;oci-host&gt;:&lt;OBSCTL_CONFIG_DIR&gt;/&lt;file-name&gt;.crt</code></li>
+    <li><code>docker compose --file deploy/compose.yaml exec -T relay obsctl-relay cert add --client &lt;client-name&gt; "/etc/obsctl/&lt;file-name&gt;.crt" --config /etc/obsctl/relay.yml</code></li>
+    <li><code>rm -f -- "$OBSCTL_CONFIG_DIR/&lt;file-name&gt;.crt"</code></li>
+    <li>Edit the TLS client's identity path to <code>&lt;output-directory&gt;/&lt;file-name&gt;.p12</code> and its password file to <code>&lt;output-directory&gt;/&lt;file-name&gt;.p12.pass</code>. The five <code>ws://</code> clients have no certificate to switch.</li>
+    <li><code>docker compose --file deploy/compose.yaml exec -T relay obsctl-relay cert list --config /etc/obsctl/relay.yml</code></li>
+    <li><code>docker compose --file deploy/compose.yaml exec -T relay obsctl-relay cert remove &lt;old fingerprint&gt; --config /etc/obsctl/relay.yml</code></li>
+  </ol>
+  <h3>2. Cut off a client</h3>
+  <ol class="steps">
+    <li><code>docker compose --file deploy/compose.yaml exec -T relay obsctl-relay cert list --config /etc/obsctl/relay.yml</code></li>
+    <li><code>docker compose --file deploy/compose.yaml exec -T relay obsctl-relay cert remove &lt;fingerprint&gt; --config /etc/obsctl/relay.yml</code>. Sessions that presented that fingerprint close with 4011 within 5 s. A new attempt gets 403.</li>
+  </ol>
+  <h3>3. The agent certificate</h3>
+  <ol class="steps">
+    <li>On the OBS host: <code>read -r -s OBSCTL_PKCS12_PASSWORD</code> then <code>export OBSCTL_PKCS12_PASSWORD</code></li>
+    <li><code>deploy/certs/new-cert.sh agent &lt;name&gt; "${HOME}/.config/obsctl-agent"</code></li>
+    <li><code>umask 077 &amp;&amp; printf '%s\n' "$OBSCTL_PKCS12_PASSWORD" &gt; "${HOME}/.config/obsctl-agent/&lt;name&gt;.p12.pass" &amp;&amp; chmod 600 "${HOME}/.config/obsctl-agent/&lt;name&gt;.p12.pass" &amp;&amp; unset OBSCTL_PKCS12_PASSWORD</code></li>
+    <li><code>scp "${HOME}/.config/obsctl-agent/&lt;name&gt;.crt" &lt;oci-user&gt;@&lt;oci-host&gt;:&lt;OBSCTL_CONFIG_DIR&gt;/&lt;name&gt;.crt</code></li>
+    <li><code>docker compose --file deploy/compose.yaml exec -T relay obsctl-relay cert add --agent "/etc/obsctl/&lt;name&gt;.crt" --config /etc/obsctl/relay.yml</code></li>
+    <li><code>rm -f -- "$OBSCTL_CONFIG_DIR/&lt;name&gt;.crt"</code></li>
+    <li>On the OBS host, edit <code>"${HOME}/.config/obsctl-agent/config.yml"</code>: <code>identity.file</code> is <code>&lt;name&gt;.p12</code> and <code>identity.password_file</code> is <code>&lt;name&gt;.p12.pass</code>.</li>
+    <li>Linux: <code>systemctl --user restart obsctl-agent</code></li>
+    <li>macOS: <code>launchctl kickstart -k "gui/${UID}/com.worxbend.obsctl.agent"</code></li>
+    <li><code>docker compose --file deploy/compose.yaml exec -T relay obsctl-relay cert list --config /etc/obsctl/relay.yml</code></li>
+    <li><code>docker compose --file deploy/compose.yaml exec -T relay obsctl-relay cert remove &lt;old fingerprint&gt; --config /etc/obsctl/relay.yml</code></li>
+  </ol>
+  <h3>4. The relay certificate, planned</h3>
+  <ol class="steps">
+    <li><code>OBSCTL_CONFIG_DIR="$OBSCTL_CONFIG_DIR" OBSCTL_CERTS_DIR="$OBSCTL_CERTS_DIR" deploy/rotate-gateway-cert.sh "$OBSCTL_PUBLIC_IPV4"</code>. The script sets <code>OBSCTL_RELAY_UID</code> and <code>OBSCTL_RELAY_GID</code> from <code>id</code>. It waits up to 60 s for a log line <code>trust_ack pins=&lt;list&gt;</code>. If that line is missing it exits 1 with <code>trust_ack did not arrive; edge certificate was not changed</code> and does not change the edge files. Stop there. Success prints only the new fingerprint on stdout. The reload closes open sessions with 1001. The agent reconnects by itself. Clients reconnect as they do after any drop.</li>
+    <li>Edit each TLS client's pin to the fingerprint on stdout.</li>
+  </ol>
+  <h3>5. The relay certificate, after a key leak</h3>
+  <p>Do not run <code>deploy/rotate-gateway-cert.sh</code>. That script waits for <code>trust_ack</code> from a <code>TrustUpdate</code>. A <code>TrustUpdate</code> over the leaked key is not trusted. The agent stays offline until <code>obsctl-agent trust --replace</code>.</p>
+  <ol class="steps">
+    <li><code>read -r -s OBSCTL_PKCS12_PASSWORD</code> then <code>export OBSCTL_PKCS12_PASSWORD</code></li>
+    <li><code>work="$(mktemp -d)"</code></li>
+    <li><code>deploy/certs/new-cert.sh relay relay "$work" "$OBSCTL_PUBLIC_IPV4"</code></li>
+    <li><code>unset OBSCTL_PKCS12_PASSWORD</code></li>
+    <li><code>docker run --rm --network none --volume "$work/relay.crt:/certificate.crt:ro" obsctl-relay:local fingerprint /certificate.crt</code></li>
+    <li>Edit each TLS client's pin to the <code>sha256:</code> line from step 5.</li>
+    <li><code>install -m 644 -- "$work/relay.crt" "$OBSCTL_CERTS_DIR/relay.crt.next" &amp;&amp; mv -f -- "$OBSCTL_CERTS_DIR/relay.crt.next" "$OBSCTL_CERTS_DIR/relay.crt"</code></li>
+    <li><code>install -m 600 -- "$work/relay.key" "$OBSCTL_CERTS_DIR/relay.key.next" &amp;&amp; mv -f -- "$OBSCTL_CERTS_DIR/relay.key.next" "$OBSCTL_CERTS_DIR/relay.key"</code></li>
+    <li><code>docker compose --file deploy/compose.yaml kill --signal USR1 edge</code>. The reload closes open sessions with 1001. The agent stays offline. Its pin set still names the old certificate.</li>
+    <li><code>install -m 644 -- "$work/relay.crt" "$OBSCTL_CONFIG_DIR/gateway-next.crt"</code></li>
+    <li><code>docker compose --file deploy/compose.yaml exec -T relay obsctl-relay cert add --gateway /etc/obsctl/gateway-next.crt --config /etc/obsctl/relay.yml</code></li>
+    <li><code>rm -f -- "$OBSCTL_CONFIG_DIR/gateway-next.crt"</code></li>
+    <li><code>rm -rf -- "$work"</code></li>
+    <li>On the OBS host, with <code>OBS_WEBSOCKET_PASSWORD</code> already set and not printed: <code>"${HOME}/.local/bin/obsctl-agent" trust --replace &lt;new fingerprint&gt; --config "${HOME}/.config/obsctl-agent/config.yml"</code></li>
+    <li><code>docker compose --file deploy/compose.yaml exec -T relay obsctl-relay cert remove &lt;old fingerprint&gt; --config /etc/obsctl/relay.yml</code></li>
+  </ol>
+  <h3>6. The gateway password</h3>
+  <ol class="steps">
+    <li><code>read -r -s OBSCTL_GATEWAY_PASSWORD</code> (16 characters or more)</li>
+    <li><code>umask 077 &amp;&amp; printf '%s\n' "$OBSCTL_GATEWAY_PASSWORD" &gt; "$OBSCTL_CONFIG_DIR/gateway_password" &amp;&amp; chmod 600 "$OBSCTL_CONFIG_DIR/gateway_password" &amp;&amp; unset OBSCTL_GATEWAY_PASSWORD</code>. New connections need the new password. Open sessions stay. Do not restart the relay.</li>
+  </ol>
+</main>
+<footer>
+  <a href="https://github.com/worxbend/obsctl-gateway">worxbend/obsctl-gateway</a>
+  ·
+  <a href="https://github.com/worxbend/obsctl-gateway/blob/main/docs/runbook.md">docs/runbook.md</a>
+</footer>
+</body>
+</html>

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clients — obsctl-gateway</title>
+<meta name="description" content="Connect obsctl, obsctl-rs, obs-stats, SceneDeck, and SceneDeck Android with ws:// and the gateway password.">
+<meta name="color-scheme" content="dark light">
+<link rel="canonical" href="https://worxbend.github.io/obsctl-gateway/clients.html">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip-link" href="#content">Skip to content</a>
+<header>
+<nav class="nav" aria-label="Pages">
+  <a class="brand" href="index.html">obsctl<span>-gateway</span></a>
+  <a href="overview.html">Overview</a>
+  <a href="deploy.html">Deploy</a>
+  <a href="agent.html">Agent</a>
+  <a href="clients.html" aria-current="page">Clients</a>
+  <a href="certificates.html">Certificates</a>
+  <a href="security.html">Security</a>
+</nav>
+</header>
+<main id="content" class="wrap">
+  <h1>Clients</h1>
+  <p>Today the five clients dial <code>ws://&lt;public-ip&gt;:4455</code> with the gateway password. They do not send a client certificate. That is phase 6. Do not claim they do.</p>
+  <p>The variable they read holds the gateway password, not the OBS password.</p>
+  <h2>obsctl</h2>
+  <p>On Linux and on macOS edit <code>$HOME/.config/obsctl/config.yml</code>. obsctl does not read <code>XDG_CONFIG_HOME</code>. <code>OBSCTL_CONFIG</code> or <code>--config</code> selects another file. Set <code>connection.host</code> to the public IPv4 and <code>connection.port</code> to <code>4455</code>. Leave <code>connection.password_env</code> as the variable name.</p>
+  <h2>obsctl-rs</h2>
+  <p>On Linux edit <code>$XDG_CONFIG_HOME/obsctl/config.yml</code> when <code>XDG_CONFIG_HOME</code> is an absolute path, otherwise <code>$HOME/.config/obsctl/config.yml</code>. On macOS edit <code>$HOME/Library/Application Support/obsctl/config.yml</code>. That is not the obsctl file. Set <code>connection.host</code> to the public IPv4 and <code>connection.port</code> to <code>4455</code>. <code>--config</code>, or an absolute <code>OBSCTL_CONFIG</code> that is not a symlink, selects another file.</p>
+  <h2>obs-stats</h2>
+  <p>Edit <code>~/.config/obs-stats/config.yml</code> (macOS: <code>~/Library/Application Support/obs-stats/config.yml</code>). Set <code>connection.host</code> and <code>connection.port: 4455</code>. Leave <code>connection.tls</code> unset (<code>false</code>). Do not pass <code>--tls</code>.</p>
+  <h2>SceneDeck</h2>
+  <p>Edit <code>$XDG_CONFIG_HOME/scenedeck/config.json</code>, or <code>~/.config/scenedeck/config.json</code>. Set <code>obs.host</code>, <code>obs.port</code>, each <code>connections[].obs.host</code>, each <code>connections[].obs.port</code>, and <code>legacy_registry_endpoint</code> to <code>&lt;public IPv4&gt;:4455</code>. The password the app stores for that connection is the gateway password. It is not a field in this file.</p>
+  <h2>SceneDeck Android</h2>
+  <p>This repository has no file for that connection. In the app, set host to the public IPv4, port to <code>4455</code>, and <code>Password (optional)</code> to the gateway password. The AndroidKeyStore key is created with no user password.</p>
+  <p>A TLS client that does have a certificate is on <a href="certificates.html">Certificates</a>. These five do not send one.</p>
+</main>
+<footer>
+  <a href="https://github.com/worxbend/obsctl-gateway">worxbend/obsctl-gateway</a>
+  ·
+  <a href="https://github.com/worxbend/obsctl-gateway/blob/main/docs/runbook.md">docs/runbook.md</a>
+</footer>
+</body>
+</html>

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent — obsctl-gateway</title>
+<meta name="description" content="Build and install obsctl-agent on the OBS host. Linux x86_64 or macOS arm64.">
+<meta name="color-scheme" content="dark light">
+<link rel="canonical" href="https://worxbend.github.io/obsctl-gateway/agent.html">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip-link" href="#content">Skip to content</a>
+<header>
+<nav class="nav" aria-label="Pages">
+  <a class="brand" href="index.html">obsctl<span>-gateway</span></a>
+  <a href="overview.html">Overview</a>
+  <a href="deploy.html">Deploy</a>
+  <a href="agent.html" aria-current="page">Agent</a>
+  <a href="clients.html">Clients</a>
+  <a href="certificates.html">Certificates</a>
+  <a href="security.html">Security</a>
+</nav>
+</header>
+<main id="content" class="wrap">
+  <h1>Agent</h1>
+  <p>Build on the OBS host. Linux x86_64 or macOS arm64. The binary is for the host that builds it. The <a href="certificates.html">agent certificate</a> is already in <code>${HOME}/.config/obsctl-agent</code>.</p>
+  <p>The OBS password stays in <code>OBS_WEBSOCKET_PASSWORD</code> on this host. The unit and the plist do not set it. It is never sent to the relay.</p>
+  <ol class="steps">
+    <li>On Linux: <code>sudo apt-get update &amp;&amp; sudo apt-get install --yes build-essential zlib1g-dev</code></li>
+    <li><code>./mill agent.nativeImage</code></li>
+    <li><code>install -d -m 700 -- "${HOME}/.local/bin"</code></li>
+    <li><code>cp deploy/agent/config.yml "${HOME}/.config/obsctl-agent/config.yml"</code></li>
+    <li>Edit that file. <code>gateway.host</code> is the public IPv4. <code>gateway.port</code> stays <code>443</code>. <code>gateway.certificates</code> is the relay <code>sha256:</code> line from <a href="deploy.html">first start</a> step 3. <code>identity.file</code> stays <code>agent.p12</code>. <code>identity.password_file</code> stays <code>agent.p12.pass</code>. <code>obs.url</code> stays <code>ws://127.0.0.1:4455</code>. <code>obs.password_env</code> stays <code>OBS_WEBSOCKET_PASSWORD</code>.</li>
+    <li><code>install -m 0755 out/agent/nativeImage.dest/native-executable "${HOME}/.local/bin/obsctl-agent"</code></li>
+    <li><code>read -r -s OBS_WEBSOCKET_PASSWORD</code> then <code>export OBS_WEBSOCKET_PASSWORD</code></li>
+    <li>Linux:
+      <pre><code>mkdir -p "${HOME}/.config/systemd/user" &amp;&amp; cp deploy/agent/obsctl-agent.service "${HOME}/.config/systemd/user/" &amp;&amp; systemctl --user import-environment OBS_WEBSOCKET_PASSWORD &amp;&amp; systemctl --user daemon-reload &amp;&amp; systemctl --user enable --now obsctl-agent</code></pre>
+    </li>
+    <li>macOS:
+      <pre><code>launchctl setenv OBS_WEBSOCKET_PASSWORD "$OBS_WEBSOCKET_PASSWORD" &amp;&amp; cp deploy/agent/com.worxbend.obsctl.agent.plist "${HOME}/Library/LaunchAgents/" &amp;&amp; launchctl bootstrap "gui/${UID}" "${HOME}/Library/LaunchAgents/com.worxbend.obsctl.agent.plist"</code></pre>
+    </li>
+  </ol>
+  <p>Do not publish an image tag or an agent tag. Replacing a binary later is in <a href="https://github.com/worxbend/obsctl-gateway/blob/main/docs/runbook.md">docs/runbook.md</a> under Upgrading. Next: <a href="clients.html">connect a client</a>.</p>
+</main>
+<footer>
+  <a href="https://github.com/worxbend/obsctl-gateway">worxbend/obsctl-gateway</a>
+  ·
+  <a href="https://github.com/worxbend/obsctl-gateway/blob/main/docs/runbook.md">docs/runbook.md</a>
+</footer>
+</body>
+</html>

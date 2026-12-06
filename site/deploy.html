@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deploy — obsctl-gateway</title>
+<meta name="description" content="Local Compose for obsctl-gateway. The OCI instance and security list stay in docs/runbook.md.">
+<meta name="color-scheme" content="dark light">
+<link rel="canonical" href="https://worxbend.github.io/obsctl-gateway/deploy.html">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip-link" href="#content">Skip to content</a>
+<header>
+<nav class="nav" aria-label="Pages">
+  <a class="brand" href="index.html">obsctl<span>-gateway</span></a>
+  <a href="overview.html">Overview</a>
+  <a href="deploy.html" aria-current="page">Deploy</a>
+  <a href="agent.html">Agent</a>
+  <a href="clients.html">Clients</a>
+  <a href="certificates.html">Certificates</a>
+  <a href="security.html">Security</a>
+</nav>
+</header>
+<main id="content" class="wrap">
+  <h1>Deploy</h1>
+  <p>Local Compose, from the repository root. The OCI instance and security list (public TCP 443 and 4455 only) are in <a href="https://github.com/worxbend/obsctl-gateway/blob/main/docs/runbook.md">docs/runbook.md</a>. Do not publish 8443 or 8455.</p>
+  <p>Create the <a href="certificates.html">certificates</a> before the first start. The edge reads <code>/certs/relay.crt</code> and <code>/certs/relay.key</code>.</p>
+  <p>Export this for every <code>docker compose</code> command. A missing <code>OBSCTL_RELAY_UID</code> fails <code>docker compose config</code> on purpose (<code>set OBSCTL_RELAY_UID</code>). The image user is not the host uid.</p>
+  <pre><code>export OBSCTL_PUBLIC_IPV4=&lt;public IPv4&gt;
+export OBSCTL_CONFIG_DIR="${HOME}/obsctl/config"
+export OBSCTL_CERTS_DIR="${HOME}/obsctl/certs"
+export OBSCTL_RELAY_UID="$(id -u)"
+export OBSCTL_RELAY_GID="$(id -g)"
+export OBSCTL_RELAY_IMAGE=obsctl-relay:local</code></pre>
+  <p><code>OBSCTL_PKCS12_PASSWORD</code> is the PKCS#12 password. Set it with <code>read -r -s</code>. Never print it. No command below contains a password or a private key.</p>
+  <h2>First start</h2>
+  <ol class="steps">
+    <li><code>./mill --no-daemon relay.imageBinary</code></li>
+    <li><code>docker build --file deploy/relay/Dockerfile --build-context binary=out/relay/imageBinary.dest --tag obsctl-relay:local deploy/relay</code></li>
+    <li><code>docker run --rm --network none --volume "$OBSCTL_CERTS_DIR/relay.crt:/certificate.crt:ro" obsctl-relay:local fingerprint /certificate.crt</code></li>
+    <li><code>docker run --rm --network none --volume "$OBSCTL_CONFIG_DIR/agent.crt:/certificate.crt:ro" obsctl-relay:local fingerprint /certificate.crt</code></li>
+    <li><code>cp deploy/relay.example.yml "$OBSCTL_CONFIG_DIR/relay.yml"</code></li>
+    <li>Edit <code>"$OBSCTL_CONFIG_DIR/relay.yml"</code>. Keep <code>listen.host: 0.0.0.0</code>, plain port 8455 and tls port 8443. Replace the two placeholder digests with the <code>sha256:</code> lines from step 3 and step 4. Set <code>clients: []</code>. <code>password_file</code> stays <code>gateway_password</code>.</li>
+    <li><code>rm -f -- "$OBSCTL_CONFIG_DIR/agent.crt"</code></li>
+    <li><code>read -r -s OBSCTL_GATEWAY_PASSWORD</code> (16 characters or more)</li>
+    <li><code>umask 077 &amp;&amp; printf '%s\n' "$OBSCTL_GATEWAY_PASSWORD" &gt; "$OBSCTL_CONFIG_DIR/gateway_password" &amp;&amp; chmod 600 "$OBSCTL_CONFIG_DIR/gateway_password" &amp;&amp; unset OBSCTL_GATEWAY_PASSWORD</code></li>
+    <li><code>docker compose --file deploy/compose.yaml config</code></li>
+    <li><code>docker compose --file deploy/compose.yaml run --rm --no-deps relay check --config /etc/obsctl/relay.yml</code></li>
+    <li><code>docker compose --file deploy/compose.yaml up -d --wait --wait-timeout 180</code></li>
+    <li><code>docker compose --file deploy/compose.yaml port edge 443</code></li>
+    <li><code>docker compose --file deploy/compose.yaml port edge 4455</code></li>
+    <li><code>docker compose --file deploy/compose.yaml port relay 8443</code> must fail</li>
+    <li><code>docker compose --file deploy/compose.yaml port relay 8455</code> must fail</li>
+  </ol>
+  <p class="note">Do not add a <code>ports</code> key to the relay service. Next: <a href="agent.html">install the agent</a>.</p>
+</main>
+<footer>
+  <a href="https://github.com/worxbend/obsctl-gateway">worxbend/obsctl-gateway</a>
+  ·
+  <a href="https://github.com/worxbend/obsctl-gateway/blob/main/docs/runbook.md">docs/runbook.md</a>
+</footer>
+</body>
+</html>
