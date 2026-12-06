@@ -456,7 +456,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `README.md`, `.github/workflows/readme.yml`.
   - Accept: every quick-start command runs in a fresh container in CI.
   - Verify: link to the CI run.
-- [ ] **T5.2 Project site** (M)
+- [x] **T5.2 Project site** (M)
   - Do: a GitHub Pages microsite in the style of the sibling project sites, with a Pages workflow: overview, deploy, agent install, connecting each client, certificates and rotation, security model.
   - Read: `docs/runbook.md`.
   - Depends: T4.4.
