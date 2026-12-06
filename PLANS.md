@@ -450,7 +450,7 @@ One client session over the plain door, from a real client library to a fake OBS
 
 ### Phase 5: First release
 
-- [ ] **T5.1 README** (S)
+- [x] **T5.1 README** (S)
   - Do: what it is, the topology diagram, a five-minute quick start with the local Compose stack, the security model in ten lines, links to the site.
   - Depends: T4.4.
   - Owns: `README.md`, `.github/workflows/readme.yml`.
