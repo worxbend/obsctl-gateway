@@ -3,6 +3,7 @@ package com.worxbend.obsctl.relay
 import com.worxbend.obsctl.kernel.CertificateFingerprint
 import com.worxbend.obsctl.relay.adapter.RelayConfigReader
 import com.worxbend.obsctl.relay.domain.RelayConfig
+import java.nio.file.attribute.PosixFilePermissions
 import java.nio.file.{Files, Path}
 import java.security.SecureRandom
 import java.util.Comparator
@@ -63,11 +64,15 @@ object RelayConfigFixture:
   def fingerprint(text: String): CertificateFingerprint =
     CertificateFingerprint.parse(text = text).fold(error => throw IllegalArgumentException(error.message), identity)
 
+  private val OwnerOnly = PosixFilePermissions.fromString("rw-------")
+
   /** Writes `relay.yml` and its password file into a fresh directory and passes the configuration file on. */
   def withConfigFile[A](yaml: String, password: String)(body: Path => A): A =
     val directory = Files.createTempDirectory("relay-config")
     try
-      val _ = Files.writeString(directory.resolve("gateway_password"), s"$password\n")
+      val passwordFile = directory.resolve("gateway_password")
+      val _            = Files.writeString(passwordFile, s"$password\n")
+      Files.setPosixFilePermissions(passwordFile, OwnerOnly): Unit
       body(Files.writeString(directory.resolve("relay.yml"), yaml))
     finally Files.walk(directory).sorted(Comparator.reverseOrder()).forEach(path => Files.delete(path))
 

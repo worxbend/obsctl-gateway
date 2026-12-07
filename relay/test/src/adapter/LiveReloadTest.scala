@@ -16,6 +16,7 @@ import com.worxbend.obsctl.relay.RelayDesign
 import com.worxbend.obsctl.relay.domain.RelayConfigSource
 import java.io.IOException
 import java.net.{InetSocketAddress, Socket}
+import java.nio.file.attribute.PosixFilePermissions
 import java.nio.file.{Files, Path, StandardCopyOption}
 import java.security.SecureRandom
 import java.util.Comparator
@@ -28,6 +29,7 @@ import wvlet.uni.test.*
   * 4.6, S12 without the edge).
   */
 class LiveReloadTest extends UniTest:
+  private val OwnerOnly       = PosixFilePermissions.fromString("rw-------")
   private val Client          = TunnelProtocol.Routes.Client
   private val ClientCert      = TunnelProtocol.Headers.ClientCert
   private val ReloadNanos     = 5_000_000_000L
@@ -232,8 +234,9 @@ class LiveReloadTest extends UniTest:
       val configFile   = directory.resolve("relay.yml")
       val passwordFile = directory.resolve("gateway_password")
       val _            = Files.writeString(passwordFile, s"$Password\n")
-      val _            = Files.writeString(configFile, yaml)
-      val config       = RelayConfigReader(environment = Map.empty, random = SecureRandom())
+      Files.setPosixFilePermissions(passwordFile, OwnerOnly): Unit
+      val _      = Files.writeString(configFile, yaml)
+      val config = RelayConfigReader(environment = Map.empty, random = SecureRandom())
         .read(file = configFile)
         .fold(error => throw IllegalStateException(error.message), identity)
       RelayDesign
@@ -314,7 +317,8 @@ class LiveReloadTest extends UniTest:
   private def replaceFile(path: Path, text: String): Unit =
     val temporary = path.resolveSibling(s"${path.getFileName}.tmp")
     val _         = Files.writeString(temporary, text)
-    val _         = Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+    Files.setPosixFilePermissions(temporary, OwnerOnly): Unit
+    val _ = Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
 
   private def remainingMillis(deadlineNanos: Long): Int =
     val left = (deadlineNanos - System.nanoTime()) / 1_000_000L

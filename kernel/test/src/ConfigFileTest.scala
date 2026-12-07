@@ -1,6 +1,7 @@
 package com.worxbend.obsctl.kernel
 
 import com.worxbend.obsctl.kernel.ConfigFile.given
+import java.nio.file.attribute.PosixFilePermissions
 import java.nio.file.{Files, Path}
 import java.util.Comparator
 import wvlet.uni.test.*
@@ -17,6 +18,7 @@ final case class WithDefault(port: Int, enabled: Boolean = true) derives Weaver
 final case class WithFingerprints(certificates: Seq[CertificateFingerprint]) derives Weaver
 final case class PinnedClient(name: String, certificates: Seq[CertificateFingerprint]) derives Weaver
 final case class PinnedClients(clients: Seq[PinnedClient]) derives Weaver
+final case class GatewayPasswordFile(password_file: Sensitive[String]) derives Weaver
 
 class ConfigFileTest extends UniTest:
   private val identityPassword = "p12-password-value"
@@ -55,7 +57,7 @@ class ConfigFileTest extends UniTest:
 
   private def withSecretFile[A](body: Path => A): A =
     withDirectory { directory =>
-      val _ = Files.writeString(directory.resolve("agent.p12.pass"), s"$identityPassword\n")
+      writeOwnerOnly(directory = directory, name = "agent.p12.pass", text = s"$identityPassword\n")
       body(directory)
     }
 
@@ -92,7 +94,7 @@ class ConfigFileTest extends UniTest:
 
   test("only one trailing newline is stripped from a secret file") {
     withDirectory { directory =>
-      val _ = Files.writeString(directory.resolve("agent.p12.pass"), s"$identityPassword\n\n")
+      writeOwnerOnly(directory = directory, name = "agent.p12.pass", text = s"$identityPassword\n\n")
       loadYaml(directory = directory, yaml = validYaml).map(_.identity.password_file.reveal) shouldBe
         Right(s"$identityPassword\n")
     }
@@ -100,7 +102,7 @@ class ConfigFileTest extends UniTest:
 
   test("a trailing CRLF counts as one newline") {
     withDirectory { directory =>
-      val _ = Files.writeString(directory.resolve("agent.p12.pass"), s"$identityPassword\r\n")
+      writeOwnerOnly(directory = directory, name = "agent.p12.pass", text = s"$identityPassword\r\n")
       loadYaml(directory = directory, yaml = validYaml).map(_.identity.password_file.reveal) shouldBe
         Right(identityPassword)
     }
@@ -156,13 +158,69 @@ class ConfigFileTest extends UniTest:
 
   test("a missing secret file is a typed error naming the key and the file") {
     withDirectory { directory =>
-      loadYaml(directory = directory, yaml = validYaml) shouldBe Left(
-        ConfigError.SecretUnavailable(
-          key   = "identity.password_file",
-          error = SecretError.FileMissing(file = directory.resolve("agent.p12.pass").toAbsolutePath.normalize()),
-        )
+      val file   = directory.resolve("agent.p12.pass").toAbsolutePath.normalize()
+      val result = loadYaml(directory = directory, yaml = validYaml)
+      result shouldBe Left(
+        ConfigError.SecretUnavailable(key = "identity.password_file", error = SecretError.FileMissing(file = file))
       )
+      result.left.foreach { error =>
+        error.message shouldContain "does not exist"
+        error.message shouldNotContain "group or other"
+        error.message shouldNotContain identityPassword
+      }
     }
+  }
+
+  test("a gateway password file at 0600 loads") {
+    gatewayPassword(mode = "rw-------").loaded.map(_.reveal) shouldBe Right(identityPassword)
+  }
+
+  test("a gateway password file at 0400 loads") {
+    gatewayPassword(mode = "r--------").loaded.map(_.reveal) shouldBe Right(identityPassword)
+  }
+
+  test("a gateway password file at 0700 loads") {
+    gatewayPassword(mode = "rwx------").loaded.map(_.reveal) shouldBe Right(identityPassword)
+  }
+
+  test("a gateway password file at 0644 is refused and the message names the path, not the password") {
+    refuseGatewayPassword(mode = "rw-r--r--")
+  }
+
+  test("a gateway password file at 0640 is refused and the message names the path, not the password") {
+    refuseGatewayPassword(mode = "rw-r-----")
+  }
+
+  test("a gateway password file at 0666 is refused and the message names the path, not the password") {
+    refuseGatewayPassword(mode = "rw-rw-rw-")
+  }
+
+  test("an identity password file at 0600 loads") {
+    identityPasswordFile(mode = "rw-------").loaded.map(_.reveal) shouldBe Right(identityPassword)
+  }
+
+  test("an identity password file at 0644 is refused and the message names the path, not the password") {
+    val load = identityPasswordFile(mode = "rw-r--r--")
+    refuseSecret(key = "identity.password_file", load = load)
+  }
+
+  test("a secret file without a POSIX view fails closed and the message names the path, not the secret") {
+    val file  = Path.of("gateway_password")
+    val error = OwnerOnlyFile.secret(file = file)(_ => throw UnsupportedOperationException(identityPassword))
+    error shouldBe Left(SecretError.GroupOrOther(file = file))
+    error.left.foreach { failure =>
+      failure.message shouldContain file.toString
+      failure.message shouldNotContain identityPassword
+      failure.message shouldNotContain "UnsupportedOperationException"
+    }
+  }
+
+  test("a secret file with group or other execute is refused") {
+    val file        = Path.of("gateway_password")
+    val permissions = PosixFilePermissions.fromString("rwx--x--x")
+    val error       = OwnerOnlyFile.secret(file = file)(_ => permissions)
+    error shouldBe Left(SecretError.GroupOrOther(file = file))
+    error.left.foreach(_.message shouldNotContain identityPassword)
   }
 
   test("a missing environment variable is a typed error naming the key and the variable") {
@@ -301,6 +359,48 @@ class ConfigFileTest extends UniTest:
       }
     }
   }
+
+  final private case class SecretLoad(file: Path, loaded: Either[ConfigError, Sensitive[String]])
+
+  private def gatewayPassword(mode: String): SecretLoad =
+    withDirectory { directory =>
+      val file   = writeSecret(directory = directory, name = "gateway_password", mode = mode)
+      val config = Files.writeString(directory.resolve("relay.yml"), "password_file: gateway_password\n")
+      val loaded = ConfigFile.load[GatewayPasswordFile](file = config, environment = environment).map(_.password_file)
+      SecretLoad(file = file, loaded = loaded)
+    }
+
+  private def identityPasswordFile(mode: String): SecretLoad =
+    withDirectory { directory =>
+      val file   = writeSecret(directory = directory, name = "agent.p12.pass", mode = mode)
+      val loaded = loadYaml(directory = directory, yaml = validYaml).map(_.identity.password_file)
+      SecretLoad(file = file, loaded = loaded)
+    }
+
+  private val OwnerOnly = PosixFilePermissions.fromString("rw-------")
+
+  private def writeOwnerOnly(directory: Path, name: String, text: String): Unit =
+    val file = directory.resolve(name)
+    val _    = Files.writeString(file, text)
+    Files.setPosixFilePermissions(file, OwnerOnly): Unit
+
+  private def writeSecret(directory: Path, name: String, mode: String): Path =
+    val file = directory.resolve(name)
+    val _    = Files.writeString(file, s"$identityPassword\n")
+    Files.setPosixFilePermissions(file, PosixFilePermissions.fromString(mode)): Unit
+    file.toAbsolutePath.normalize()
+
+  private def refuseGatewayPassword(mode: String): Unit =
+    refuseSecret(key = "password_file", load = gatewayPassword(mode = mode))
+
+  private def refuseSecret(key: String, load: SecretLoad): Unit =
+    load.loaded shouldBe Left(
+      ConfigError.SecretUnavailable(key = key, error = SecretError.GroupOrOther(file = load.file))
+    )
+    load.loaded.left.foreach { error =>
+      error.message shouldContain load.file.toString
+      error.message shouldNotContain identityPassword
+    }
 
   test("a missing configuration file fails as unreadable") {
     withDirectory { directory =>

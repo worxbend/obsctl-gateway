@@ -13,6 +13,7 @@ import com.worxbend.obsctl.relay.RelayConfigFixture.{
 import com.worxbend.obsctl.relay.adapter.{RawUpgrade, RelayConfigReader, RelayListeners, ScriptedAgent}
 import java.io.{ByteArrayOutputStream, PrintStream}
 import java.nio.charset.StandardCharsets.UTF_8
+import java.nio.file.attribute.PosixFilePermissions
 import java.nio.file.{Files, Path}
 import java.security.SecureRandom
 import java.util.Comparator
@@ -21,6 +22,7 @@ import wvlet.uni.test.*
 
 /** SPEC 4.5 certificate commands. The running relay is the one T3.4 already reloads. */
 class CertificateCommandTest extends UniTest:
+  private val OwnerOnly   = PosixFilePermissions.fromString("rw-------")
   private val ReloadNanos = 5_000_000_000L
   private val Client      = TunnelProtocol.Routes.Client
   private val ClientCert  = TunnelProtocol.Headers.ClientCert
@@ -246,8 +248,9 @@ class CertificateCommandTest extends UniTest:
       val configFile   = directory.resolve("relay.yml")
       val passwordFile = directory.resolve("gateway_password")
       val _            = Files.writeString(passwordFile, s"$Password\n")
-      val _            = Files.writeString(configFile, LoopbackYaml)
-      val config       = RelayConfigReader(environment = Map.empty, random = SecureRandom())
+      Files.setPosixFilePermissions(passwordFile, OwnerOnly): Unit
+      val _      = Files.writeString(configFile, LoopbackYaml)
+      val config = RelayConfigReader(environment = Map.empty, random = SecureRandom())
         .read(file = configFile)
         .fold(error => throw IllegalStateException(error.message), identity)
       RelayDesign

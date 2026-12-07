@@ -4,6 +4,7 @@ import com.worxbend.obsctl.kernel.StopSignal
 import com.worxbend.obsctl.relay.Main as RelayMain
 import java.io.{ByteArrayOutputStream, PrintStream}
 import java.nio.charset.StandardCharsets.UTF_8
+import java.nio.file.attribute.PosixFilePermissions
 import java.nio.file.{Files, Path}
 import wvlet.uni.test.*
 
@@ -19,12 +20,14 @@ class ExampleRelayFileTest extends UniTest:
     if text.contains(Password) then fail("relay.example.yml contains the check password")
     val directory = Files.createTempDirectory("obsctl-example")
     try
-      val config = directory.resolve("relay.yml")
-      val _      = Files.copy(example, config)
-      val _      = Files.writeString(directory.resolve("gateway_password"), s"$Password\n")
-      val out    = ByteArrayOutputStream()
-      val err    = ByteArrayOutputStream()
-      val code   = RelayMain.run(
+      val config   = directory.resolve("relay.yml")
+      val _        = Files.copy(example, config)
+      val password = directory.resolve("gateway_password")
+      val _        = Files.writeString(password, s"$Password\n")
+      Files.setPosixFilePermissions(password, PosixFilePermissions.fromString("rw-------")): Unit
+      val out  = ByteArrayOutputStream()
+      val err  = ByteArrayOutputStream()
+      val code = RelayMain.run(
         args        = Seq("check", "--config", config.toString),
         environment = Map.empty,
         out         = PrintStream(out, true, UTF_8),

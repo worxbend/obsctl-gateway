@@ -20,12 +20,14 @@ enum IdentityError:
   case NotPkcs12(file: Path)
   case WrongPassword(file: Path)
   case NoPrivateKey(file: Path)
+  case GroupOrOther(file: Path)
 
   def message: String = this match
     case Unreadable(file)    => s"cannot read identity file $file"
     case NotPkcs12(file)     => s"$file is not a PKCS#12 identity"
     case WrongPassword(file) => s"the password for identity file $file is wrong"
     case NoPrivateKey(file)  => s"$file has no private key"
+    case GroupOrOther(file)  => s"identity file $file must not be readable or writable by group or other"
 
 object Pkcs12Identity:
   private val Redacted = "Pkcs12Identity(<redacted>)"
@@ -41,6 +43,11 @@ object Pkcs12Identity:
     )
 
   private def readStore(file: Path, password: Array[Char]): Either[IdentityError, KeyStore] =
+    OwnerOnlyFile
+      .identity(file = file)(posixPermissions = path => Files.getPosixFilePermissions(path))
+      .flatMap(_ => openStore(file = file, password = password))
+
+  private def openStore(file: Path, password: Array[Char]): Either[IdentityError, KeyStore] =
     val keyStore = KeyStore.getInstance("PKCS12")
     try
       Using.resource(Files.newInputStream(file))(stream => keyStore.load(stream, password))

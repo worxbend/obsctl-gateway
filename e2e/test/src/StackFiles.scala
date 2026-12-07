@@ -104,6 +104,7 @@ object StackFiles:
       .map(_.resolve(relative))
       .find(Files.isRegularFile(_))
       .toRight(s"missing $relative")
+      .map(found => ownerOnlyIdentity(relative = relative, file = found))
 
   private def fingerprint(file: Path): Either[String, CertificateFingerprint] =
     PemCertificate.read(file = file).left.map(_.message).map(_.fingerprint)
@@ -127,6 +128,12 @@ object StackFiles:
         try Files.deleteIfExists(pending)
         catch case NonFatal(_) => ()
         Left(s"could not replace ${target.getFileName}: ${error.getClass.getSimpleName}")
+
+  /** Git stores the fixture as 0644. PKCS#12 load refuses group or other bits. The edge key stays widened below. */
+  private def ownerOnlyIdentity(relative: Path, file: Path): Path =
+    if relative.getFileName.toString.endsWith(".p12") then
+      Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------")): Unit
+    file
 
   /** The key is mounted into the container. A non-root image user could not read mode 0600. */
   private def readable(path: Path): Unit =

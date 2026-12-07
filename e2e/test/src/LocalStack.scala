@@ -12,6 +12,7 @@ import com.worxbend.obsctl.relay.domain.RelayConfig
 import com.worxbend.obsctl.testkit.{FakeObsServer, FakeObsSettings}
 import java.io.PrintStream
 import java.net.{DatagramSocket, InetAddress}
+import java.nio.file.attribute.PosixFilePermissions
 import java.nio.file.{Files, Path}
 import java.security.SecureRandom
 import java.util.{Base64, Comparator}
@@ -252,8 +253,12 @@ object LocalStack:
   ): Either[String, (RelayConfig, AgentConfig)] =
     val directory = Files.createTempDirectory("obsctl-local-stack")
     try
-      val _         = Files.writeString(directory.resolve("gateway_password"), gatewayPassword.reveal)
-      val _         = Files.writeString(directory.resolve("agent.p12.pass"), "unused: no TLS in one JVM")
+      val gatewayFile  = directory.resolve("gateway_password")
+      val identityFile = directory.resolve("agent.p12.pass")
+      val _            = Files.writeString(gatewayFile, gatewayPassword.reveal)
+      val _            = Files.writeString(identityFile, "unused: no TLS in one JVM")
+      ownerOnly(path = gatewayFile)
+      ownerOnly(path = identityFile)
       val relayFile = Files.writeString(directory.resolve("relay.yml"), relayYaml(host = host, plainPort = plainPort))
       val agentFile = Files.writeString(directory.resolve("config.yml"), agentYaml(obsUrl = obsUrl))
       for
@@ -366,3 +371,6 @@ object LocalStack:
 
   private def deleteTree(directory: Path): Unit =
     Files.walk(directory).sorted(Comparator.reverseOrder()).forEach(path => Files.delete(path))
+
+  private def ownerOnly(path: Path): Unit =
+    Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-------")): Unit

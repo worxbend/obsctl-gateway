@@ -30,8 +30,11 @@ enum SecretError:
   case FileMissing(file: Path)
   case FileUnreadable(file: Path, reason: String)
   case EnvironmentVariableMissing(name: String)
+  case GroupOrOther(file: Path)
 
   def message: String = this match
     case FileMissing(file)                => s"secret file $file does not exist"
     case FileUnreadable(file, reason)     => s"cannot read secret file $file: $reason"
     case EnvironmentVariableMissing(name) => s"environment variable $name is not set"
+    case GroupOrOther(file)               =>
+      s"secret file $file must not be readable or writable by group or other"

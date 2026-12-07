@@ -8,6 +8,7 @@ import com.worxbend.obsctl.kernel.{CertificateFingerprint, Sensitive}
 import com.worxbend.obsctl.relay.adapter.RelayConfigReader
 import com.worxbend.obsctl.testkit.{FakeObsServer, FakeObsSettings}
 import java.net.{InetAddress, ServerSocket}
+import java.nio.file.attribute.PosixFilePermissions
 import java.nio.file.{Files, Path}
 import java.security.SecureRandom
 import scala.annotation.tailrec
@@ -311,8 +312,10 @@ object EdgeStack:
       case None        => Left(s"${LocalStack.GatewayPasswordVariable} is not set")
 
   private def writeRelay(directory: Path, material: StackFiles.Material, plainEnabled: Boolean): Either[String, Path] =
-    val _    = Files.writeString(directory.resolve("gateway_password"), s"${StackFiles.GatewayPassword}\n")
-    val file =
+    val password = directory.resolve("gateway_password")
+    val _        = Files.writeString(password, s"${StackFiles.GatewayPassword}\n")
+    ownerOnly(path = password)
+    val file     =
       Files.writeString(directory.resolve("relay.yml"), relayYaml(material = material, plainEnabled = plainEnabled))
     RelayConfigReader(environment = Map.empty, random = SecureRandom())
       .read(file = file)
@@ -343,8 +346,10 @@ object EdgeStack:
     pin:         CertificateFingerprint,
     obsUrl:      String,
   ): Either[String, AgentConfig] =
-    val _    = Files.writeString(directory.resolve("agent.p12.pass"), s"${StackFiles.IdentityPassword.reveal}\n")
-    val file = Files.writeString(
+    val password = directory.resolve("agent.p12.pass")
+    val _        = Files.writeString(password, s"${StackFiles.IdentityPassword.reveal}\n")
+    ownerOnly(path = password)
+    val file     = Files.writeString(
       directory.resolve("config.yml"),
       agentYaml(material = material, gatewayHost = gatewayHost, gatewayPort = gatewayPort, pin = pin, obsUrl = obsUrl),
     )
@@ -415,3 +420,6 @@ object EdgeStack:
     val field  = holder.getDeclaredField("sharedHttpClient$lzy1")
     field.setAccessible(true)
     field.set(module, null)
+
+  private def ownerOnly(path: Path): Unit =
+    Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-------")): Unit

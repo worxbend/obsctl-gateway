@@ -2,6 +2,7 @@ package com.worxbend.obsctl.agent
 
 import com.worxbend.obsctl.agent.domain.{AgentConfig, AgentIdentity, GatewayEndpoint, ObsEndpoint}
 import com.worxbend.obsctl.kernel.{CertificateFingerprint, Sensitive}
+import java.nio.file.attribute.PosixFilePermissions
 import java.nio.file.{Files, Path}
 import java.util.Comparator
 
@@ -47,11 +48,15 @@ object AgentConfigFixture:
   def fingerprint(text: String): CertificateFingerprint =
     CertificateFingerprint.parse(text = text).fold(error => throw IllegalArgumentException(error.message), identity)
 
+  private val OwnerOnly = PosixFilePermissions.fromString("rw-------")
+
   /** Writes `config.yml` and the identity password file into a fresh directory and passes the configuration file on. */
   def withConfigFile[A](yaml: String)(body: Path => A): A =
     val directory = Files.createTempDirectory("agent-config")
     try
-      val _ = Files.writeString(directory.resolve("agent.p12.pass"), s"$IdentityPassword\n")
+      val passwordFile = directory.resolve("agent.p12.pass")
+      val _            = Files.writeString(passwordFile, s"$IdentityPassword\n")
+      Files.setPosixFilePermissions(passwordFile, OwnerOnly): Unit
       body(Files.writeString(directory.resolve("config.yml"), yaml))
     finally Files.walk(directory).sorted(Comparator.reverseOrder()).forEach(path => Files.delete(path))
 

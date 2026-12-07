@@ -124,6 +124,11 @@ final private[kernel] class ConfigResolver(baseDirectory: Path, environment: Map
     secret.map(JSONString(_))
 
   private def readSecretFile(file: Path, key: ConfigKey): Either[ConfigError, String] =
+    OwnerOnlyFile.secret(file = file)(posixPermissions = path => Files.getPosixFilePermissions(path)) match
+      case Left(error) => Left(secretUnavailable(key = key, error = error))
+      case Right(())   => readSecretText(file = file, key = key)
+
+  private def readSecretText(file: Path, key: ConfigKey): Either[ConfigError, String] =
     try Right(withoutTrailingNewline(Files.readString(file)))
     catch
       case _: NoSuchFileException =>
