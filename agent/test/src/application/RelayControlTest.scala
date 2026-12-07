@@ -26,6 +26,7 @@ import com.worxbend.obsctl.protocol.tunnel.{
 }
 import com.worxbend.obsctl.testkit.{FakeObsServer, FakeObsSettings}
 import java.net.ServerSocket
+import java.time.{Clock, Duration}
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicReference
 import scala.jdk.CollectionConverters.*
@@ -73,7 +74,11 @@ class RelayControlTest extends UniTest:
     RelayControl(
       obs      = DownObs,
       gateway  = gateway,
-      sessions = AgentSessions(obs = DownObs, gateway = gateway),
+      sessions = AgentSessions(
+        obs        = DownObs,
+        gateway    = gateway,
+        sessionLog = SessionLog(interval = Duration.ofHours(1), clock = Clock.systemUTC()),
+      ),
       schedule = ReconnectSchedule.Prompt,
       pins     = FixedPins(pins = Set(fingerprint(GatewayText))),
     )

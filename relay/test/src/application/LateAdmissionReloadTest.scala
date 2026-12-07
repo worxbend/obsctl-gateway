@@ -16,6 +16,7 @@ import com.worxbend.obsctl.relay.domain.{
   PlainDoor,
 }
 import java.security.SecureRandom
+import java.time.{Clock, Duration}
 import wvlet.uni.test.*
 
 /** An upgrade can be admitted while a fingerprint is still trusted, and open only after the revocation pass has
@@ -86,12 +87,14 @@ class LateAdmissionReloadTest extends UniTest:
     val previous   = load(yaml = LoopbackYaml)
     val proposed   = load(yaml = LoopbackYaml.replace(LaptopText, PhoneText).replace(AgentText, OtherAgent))
     val slot       = ActiveRelayConfig(initial = previous)
-    val sessions   = AgentSessions(configuration = slot, random = SecureRandom())
+    val sessionLog = SessionLog(interval = Duration.ofHours(1), clock = Clock.systemUTC())
+    val sessions   = AgentSessions(configuration = slot, random = SecureRandom(), sessionLog = sessionLog)
     val handshakes = ClientHandshakes(
       configuration = slot,
       opener        = RecordingOpener(),
       random        = SecureRandom(),
       lockout       = ClientLockout(),
+      sessionLog    = sessionLog,
     )
     val control = AgentControl(configuration = slot, events = sessions, clients = handshakes)
     World(

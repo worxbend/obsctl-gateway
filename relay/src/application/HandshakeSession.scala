@@ -1,5 +1,6 @@
 package com.worxbend.obsctl.relay.application
 
+import com.worxbend.obsctl.protocol.tunnel.SessionId
 import com.worxbend.obsctl.relay.domain.{
   ClientConnection,
   ClientHandshake,
@@ -27,10 +28,12 @@ final class HandshakeSession private (
   caller:             String,
   identifyTimeout:    Duration,
   outboundLimitBytes: Int,
+  sessionLog:         SessionLog,
 ) extends ClientSession
     with LogSupport:
   private val state            = AtomicReference[ClientHandshake](initial)
   private val upstream         = AtomicReference[Option[UpstreamSession]](None)
+  private val adopted          = AtomicReference[Option[SessionId]](None)
   private val identifyDeadline = System.nanoTime() + identifyTimeout.toNanos
   private val identifyWatch    = AtomicReference(IdentifyWatch.Pending)
 
@@ -44,6 +47,8 @@ final class HandshakeSession private (
     advance(event = HandshakeEvent.UpstreamReady(negotiatedRpcVersion = negotiatedRpcVersion))
 
   def failed(): Unit = advance(event = HandshakeEvent.OpenFailed)
+
+  override def adopt(sessionId: SessionId): Unit = adopted.set(Some(sessionId))
 
   def deliver(frame: String): Unit = advance(event = HandshakeEvent.UpstreamFrame(frame = frame))
 
@@ -143,7 +148,12 @@ final class HandshakeSession private (
 
   private def close(error: HandshakeError): Unit =
     info(s"closing the client session of $caller with ${error.closeCode}: ${error.reason}")
-    connection.close(code = error.closeCode, reason = error.reason)
+    sessionLog.refused(session = refusalSession, reason  = error.productPrefix, caller = caller)
+    connection.close(code      = error.closeCode, reason = error.reason)
+
+  /** `adopt` runs before `open` can block. The upstream, once attached, carries that same id. */
+  private def refusalSession: String =
+    adopted.get().map(_.text).orElse(upstream.get().map(_.sessionId.text)).getOrElse(SessionLog.NoSession)
 
   private def closeWith(code: Int, reason: String): Unit =
     if reason == HandshakeSession.OutboundBufferReason then
@@ -176,6 +186,7 @@ object HandshakeSession:
     caller:             String,
     identifyTimeout:    Duration,
     outboundLimitBytes: Int,
+    sessionLog:         SessionLog,
   ): HandshakeSession =
     val session = new HandshakeSession(
       initial            = start.next,
@@ -184,6 +195,7 @@ object HandshakeSession:
       caller             = caller,
       identifyTimeout    = identifyTimeout,
       outboundLimitBytes = outboundLimitBytes,
+      sessionLog         = sessionLog,
     )
     session.armIdentifyTimeout()
     session.perform(actions = start.actions)
@@ -194,6 +206,7 @@ object HandshakeSession:
     connection: ClientConnection,
     opener:     SessionOpener,
     caller:     String,
+    sessionLog: SessionLog,
   ): HandshakeSession =
     new HandshakeSession(
       initial            = ClientHandshake.Closed,
@@ -202,4 +215,5 @@ object HandshakeSession:
       caller             = caller,
       identifyTimeout    = Duration.ZERO,
       outboundLimitBytes = 0,
+      sessionLog         = sessionLog,
     )

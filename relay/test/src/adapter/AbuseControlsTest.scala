@@ -120,6 +120,19 @@ class AbuseControlsTest extends UniTest:
     }
   }
 
+  test("an address outside the allow-list is one refusal line naming the reason and the caller") {
+    val outside = "198.51.100.21"
+    withRelay(config = yaml(allowedAddresses = "[ 192.0.2.0/24 ]", lockout = ShortLockout)) { relay =>
+      val (code, lines) = logged(status(relay = relay, headers = addr(address = outside)))
+      code shouldBe 403
+      lines.exists { line =>
+        line.startsWith("session=") && !line.contains("\n") && line.contains("event=refused") &&
+        line.contains("reason=AddressNotAllowed") && line.contains(s"caller=$outside") &&
+        line.contains("refusal.AddressNotAllowed=1")
+      } shouldBe true
+    }
+  }
+
   test("a caller without the address header gets 403 when the allow-list is not empty") {
     withRelay(config = yaml(allowedAddresses = "[ 192.0.2.0/24 ]", lockout = ShortLockout)) { relay =>
       status(relay = relay, headers = Seq.empty) shouldBe 403

@@ -1,8 +1,9 @@
 package com.worxbend.obsctl.agent
 
 import com.worxbend.obsctl.agent.adapter.{FileRelayPins, TlsGatewayDialer, UniObsConnector}
-import com.worxbend.obsctl.agent.application.{AgentSessions, ReconnectSchedule, RelayControl}
+import com.worxbend.obsctl.agent.application.{AgentSessions, ReconnectSchedule, RelayControl, SessionLog}
 import com.worxbend.obsctl.agent.domain.{AgentConfig, GatewayDialer, ObsConnector, RelayPins}
+import java.time.{Clock, Duration}
 import scala.concurrent.duration.DurationInt
 import wvlet.uni.design.Design
 
@@ -12,6 +13,9 @@ import wvlet.uni.design.Design
 object AgentDesign:
   /** Bounds each OBS connect and handshake; the relay's default budget for opening a session (SPEC 4.5). */
   private val ObsTimeout = 2.seconds
+
+  // Not a config key (SPEC 11). A minute is enough to follow a live session without a line per frame.
+  private val SessionReportInterval = Duration.ofSeconds(60)
 
   def of(config: AgentConfig, gateway: GatewayDialer): Design =
     val pins = openPins(config)
@@ -27,6 +31,9 @@ object AgentDesign:
       .onStart(held => held.start())
       .onShutdown(held => held.stop())
       .bindInstance[ReconnectSchedule](ReconnectSchedule.Steady)
+      .bindInstance[SessionLog](SessionLog(interval = SessionReportInterval, clock = Clock.systemUTC()))
+      .onStart(_.start())
+      .onShutdown(_.stop())
       .bindSingleton[AgentSessions]
       .onShutdown(_.stopAll())
       .bindSingleton[RelayControl]

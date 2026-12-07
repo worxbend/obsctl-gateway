@@ -1,11 +1,26 @@
 package com.worxbend.obsctl.relay.application
 
+import com.worxbend.obsctl.kernel.Sensitive
+import com.worxbend.obsctl.protocol.obs.{AuthenticationParameters, Challenge, ObsAuthentication, PasswordVerifier, Salt}
 import com.worxbend.obsctl.protocol.tunnel.{RelayMessage, SessionFailure, SessionId}
-import com.worxbend.obsctl.relay.RelayConfigFixture.{load, ExampleYaml}
+import com.worxbend.obsctl.relay.RelayConfigFixture.{load, ExampleYaml, Password}
 import com.worxbend.obsctl.relay.adapter.FixedRelayConfigSource
-import com.worxbend.obsctl.relay.domain.{ClientSession, ControlChannel, DataChannel, IdentifiedClient, UpstreamSession}
+import com.worxbend.obsctl.relay.domain.{
+  ClientConnection,
+  ClientHandshake,
+  ClientSession,
+  ControlChannel,
+  DataChannel,
+  IdentifiedClient,
+  ObsVersions,
+  UpstreamSession,
+}
+import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
-import java.util.concurrent.{CountDownLatch, LinkedBlockingQueue, TimeUnit}
+import java.time.{Clock, Duration}
+import java.util.concurrent.{ConcurrentLinkedQueue, CountDownLatch, LinkedBlockingQueue, TimeUnit}
+import java.util.logging.{Handler, Level, Logger, LogRecord}
+import scala.jdk.CollectionConverters.*
 import wvlet.uni.test.*
 
 class AgentSessionsTest extends UniTest:
@@ -49,7 +64,26 @@ class AgentSessionsTest extends UniTest:
   private val client = IdentifiedClient(rpcVersion = 1, eventSubscriptions = Some(65615L))
 
   private def newSessions(yaml: String): AgentSessions =
-    AgentSessions(configuration = FixedRelayConfigSource(config = load(yaml = yaml)), random = SecureRandom())
+    AgentSessions(
+      configuration = FixedRelayConfigSource(config = load(yaml = yaml)),
+      random        = SecureRandom(),
+      sessionLog    = SessionLog(interval = Duration.ofHours(1), clock = Clock.systemUTC()),
+    )
+
+  private def captured[A](body: => A): (A, Vector[String]) =
+    val records = ConcurrentLinkedQueue[String]()
+    val handler = new Handler:
+      setLevel(Level.ALL)
+      override def publish(record: LogRecord): Unit = records.add(record.getMessage): Unit
+      override def flush(): Unit                    = ()
+      override def close(): Unit                    = ()
+    val _    = wvlet.uni.log.Logger.rootLogger
+    val root = Logger.getLogger("")
+    root.addHandler(handler)
+    try
+      val value = body
+      (value, records.asScala.toVector)
+    finally root.removeHandler(handler)
 
   /** Sessions with a greeted control channel, and one session opened through them. */
   final private case class Opened(
@@ -195,6 +229,67 @@ class AgentSessionsTest extends UniTest:
     finally
       control.release()
       val _ = opening.join(TimeoutMillis)
+  }
+
+  test("a handshake refusal while OpenSession send has not returned keeps that session id and the caller") {
+    val random         = SecureRandom()
+    val verifier       = PasswordVerifier(password = Sensitive(Password), salt = Salt.random(random = random))
+    val challenge      = Challenge.random(random = random)
+    val authentication = ObsAuthentication.respond(
+      password   = Sensitive(Password),
+      parameters = AuthenticationParameters(challenge = challenge, salt = verifier.salt),
+    )
+    val identify =
+      s"""{"op":1,"d":{"rpcVersion":1,"authentication":"$authentication","eventSubscriptions":33}}"""
+    val versions = ObsVersions(obsStudioVersion = None, obsWebSocketVersion = "5.5.4", rpcVersion = 1)
+    val log      = SessionLog(interval = Duration.ofHours(1), clock = Clock.systemUTC())
+    val sessions = AgentSessions(
+      configuration = FixedRelayConfigSource(config =
+        load(yaml = ExampleYaml.replace("session_open_timeout_ms: 2000", "session_open_timeout_ms: 40"))
+      ),
+      random     = SecureRandom(),
+      sessionLog = log,
+    )
+    val control = BlockingControl()
+    sessions.greeted(channel = control)
+    final class NotedConnection extends ClientConnection:
+      val closes = LinkedBlockingQueue[Int]()
+
+      def send(frame: String): Unit = ()
+
+      def close(code: Int, reason: String): Unit = closes.put(code)
+
+      def identified(): Unit = ()
+    val connection = NotedConnection()
+    val handshake  = HandshakeSession.begin(
+      start              = ClientHandshake.start(versions = versions, password = verifier, challenge = challenge),
+      connection         = connection,
+      opener             = sessions,
+      caller             = "192.0.2.7",
+      identifyTimeout    = Duration.ofMinutes(5),
+      outboundLimitBytes = 1_000_000,
+      sessionLog         = log,
+    )
+    val (sessionId, lines) = captured {
+      val opening = Thread.ofVirtual().start(() => handshake.received(frame = identify))
+      try
+        val id = next(queue = control.sent, what = "control message") match
+          case RelayMessage.OpenSession(id, _, _) => id
+          case other                              => throw AssertionError(s"expected OpenSession, got $other")
+        next(queue = connection.closes, what = "close") shouldBe 1011
+        id
+      finally
+        control.release()
+        val _ = opening.join(TimeoutMillis)
+    }
+    val refusals = lines.filter(_.contains("event=refused"))
+    refusals.size shouldBe 1
+    val refusal = refusals.head
+    refusal shouldContain s"session=${sessionId.text}"
+    refusal shouldContain "caller=192.0.2.7"
+    val text = lines.mkString
+    text shouldNotContain Password
+    text shouldNotContain authentication
   }
 
   test("a channel that opens after its session ended is closed") {
@@ -382,4 +477,24 @@ class AgentSessionsTest extends UniTest:
     opened.sessions.closingLocally(sessionId = opened.sessionId)
     opened.sessions.dataClosed(sessionId = opened.sessionId, code = 1003, reason = "the data channel carries text only")
     opened.session.nextHeard() shouldBe "closed 1011 the session failed"
+  }
+
+  test("a paired session is logged by its id, and a password frame is only a byte count") {
+    val (opened, lines) = captured {
+      val opened          = openOne()
+      val _               = pair(opened = opened)
+      opened.upstream.send(frame          = Password)
+      opened.sessions.fromAgent(sessionId = opened.sessionId, frame = Password)
+      opened.upstream.close()
+      opened
+    }
+    val id         = opened.sessionId.text
+    val structured = lines.filter(_.startsWith("session="))
+    val bytes      = Password.getBytes(StandardCharsets.UTF_8).length.toLong * 2
+    structured.exists(line => line.contains(s"session=$id") && line.contains("event=opened")) shouldBe true
+    structured.exists { line =>
+      line.contains(s"session=$id") && line.contains("event=ended") && line.contains("frames=2") &&
+      line.contains(s"bytes=$bytes")
+    } shouldBe true
+    lines.mkString shouldNotContain Password
   }

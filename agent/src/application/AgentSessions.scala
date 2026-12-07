@@ -10,17 +10,23 @@ import wvlet.uni.log.LogSupport
   * opened on its own virtual thread, because opening blocks for up to the OBS timeout and the control channel must
   * keep reading meanwhile; a session that fails ends only itself.
   */
-final class AgentSessions(obs: ObsConnector, gateway: GatewayDialer) extends LogSupport:
+final class AgentSessions(obs: ObsConnector, gateway: GatewayDialer, sessionLog: SessionLog) extends LogSupport:
   private val live = ConcurrentHashMap[SessionId, BridgedSession]()
 
   /** Opens the session `request` names; `reply` carries `SessionReady` or `SessionFailed` to the relay. */
   def open(request: RelayMessage.OpenSession, reply: AgentMessage => Unit): Unit =
     val sessionId                    = request.sessionId
     lazy val session: BridgedSession =
-      BridgedSession(request = request, reply = reply, onEnd = () => live.remove(sessionId, session): Unit)
+      BridgedSession(
+        request    = request,
+        reply      = reply,
+        onEnd      = () => live.remove(sessionId, session): Unit,
+        sessionLog = sessionLog,
+      )
     if Option(live.putIfAbsent(sessionId, session)).isDefined then
       warn(s"session ${sessionId.text} is already open; the second OpenSession is ignored")
     else
+      sessionLog.sessionOpened(session = sessionId.text)
       Thread
         .ofVirtual()
         .name(s"session-${sessionId.text}")
@@ -40,4 +46,6 @@ final class AgentSessions(obs: ObsConnector, gateway: GatewayDialer) extends Log
         // later defect just ends it.
         val told = session.relayWasTold
         session.stop()
-        if !told then reply(AgentMessage.SessionFailed(sessionId = sessionId, reason = SessionFailure.Internal))
+        if !told then
+          sessionLog.refused(session = sessionId.text, reason = SessionFailure.Internal.productPrefix)
+          reply(AgentMessage.SessionFailed(sessionId = sessionId, reason = SessionFailure.Internal))

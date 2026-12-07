@@ -7,6 +7,7 @@ import com.worxbend.obsctl.relay.application.{
   ClientHandshakes,
   ClientLockout,
   HandshakeSession,
+  SessionLog,
 }
 import com.worxbend.obsctl.relay.domain.{
   AddressBlock,
@@ -38,6 +39,7 @@ final class ClientRoute(
   handshakes:    ClientHandshakes,
   configuration: RelayConfigSource,
   lockout:       ClientLockout,
+  sessionLog:    SessionLog,
 ) extends LogSupport:
   /** Runs before the upgrade, so a refused client never sees a WebSocket close it would take for a wrong password (F5).
     * Address checks come before the session checks (SPEC 4.2 rule 2): a blocked address is not a 503.
@@ -60,6 +62,7 @@ final class ClientRoute(
 
   private def refuse(caller: String, refusal: ClientRefusal): Rx[Response] =
     warn(s"refused a client upgrade from $caller: ${refusal.message}")
+    sessionLog.refused(session = SessionLog.NoSession, reason = refusal.productPrefix, caller = caller)
     Rx.single(Response(ClientRoute.statusOf(refusal = refusal)))
 
   val handler: Request => WebSocketHandler = _ => ClientSocket(handshakes = handshakes)

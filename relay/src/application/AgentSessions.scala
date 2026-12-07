@@ -11,6 +11,7 @@ import com.worxbend.obsctl.relay.domain.{
   SessionOpener,
   UpstreamSession,
 }
+import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
 import java.util.concurrent.atomic.{AtomicLong, AtomicReference}
 import scala.annotation.tailrec
@@ -35,7 +36,7 @@ import wvlet.uni.log.LogSupport
   * Each change is one compare-and-set on the table. Its effects may send, and a send may block for the write timeout
   * (F19), so they run after it, on the thread that caused it, and never under a lock.
   */
-final class AgentSessions(configuration: RelayConfigSource, random: SecureRandom)
+final class AgentSessions(configuration: RelayConfigSource, random: SecureRandom, sessionLog: SessionLog)
     extends SessionOpener
     with ControlEvents
     with LogSupport:
@@ -51,12 +52,14 @@ final class AgentSessions(configuration: RelayConfigSource, random: SecureRandom
     control.get() match
       case None          => refuse(sessionId = sessionId, session = session, why = "the agent has no control channel")
       case Some(channel) =>
+        session.adopt(sessionId = sessionId)
         val _ = sessions.updateAndGet(
           _.updated(
             sessionId,
             Entry(session = session, link = Link.Unclaimed, startedHere = false, obsClose = None),
           )
         )
+        sessionLog.sessionOpened(session = sessionId.text)
         // Before the send: a send that never returns must not leave the client waiting on SessionReady (T1.11).
         expireLater(sessionId = sessionId)
         channel.send(message  =
@@ -138,7 +141,10 @@ final class AgentSessions(configuration: RelayConfigSource, random: SecureRandom
 
   /** A frame from OBS on the session's data channel. */
   def fromAgent(sessionId: SessionId, frame: String): Unit =
-    sessions.get().get(sessionId).foreach(_.session.deliver(frame = frame))
+    sessions.get().get(sessionId).foreach { entry =>
+      sessionLog.countFrame(utf8Bytes = AgentSessions.utf8Length(frame = frame))
+      entry.session.deliver(frame     = frame)
+    }
 
   /** Closes every open data channel with `code`, then forgets the sessions so that close is not read as OBS's.
     * A channel that already passed `claim` has no socket yet. It closes with the same code when it attaches. A
@@ -146,6 +152,7 @@ final class AgentSessions(configuration: RelayConfigSource, random: SecureRandom
     */
   def closeDataChannels(code: Int, reason: String): Unit =
     val dropped = sessions.getAndSet(Map.empty)
+    dropped.keys.foreach(id => sessionLog.sessionEnded(session = id.text))
     rememberClaimed(dropped = dropped, code = code, reason = reason)
     dropped.values.flatMap(_.link.openChannel).foreach(_.close(code = code, reason = reason))
 
@@ -302,18 +309,27 @@ final class AgentSessions(configuration: RelayConfigSource, random: SecureRandom
     val before           = sessions.get()
     val (entry, outcome) = change(before.get(sessionId))
     val after            = entry.fold(before - sessionId)(next => before.updated(sessionId, next))
-    if sessions.compareAndSet(before, after) then outcome else update(sessionId = sessionId)(change = change)
+    val removed          = before.contains(sessionId) && entry.isEmpty
+    if sessions.compareAndSet(before, after) then
+      if removed then sessionLog.sessionEnded(session = sessionId.text)
+      outcome
+    else update(sessionId = sessionId)(change = change)
 
-  final private class TunnelUpstream(sessionId: SessionId) extends UpstreamSession:
+  final private class TunnelUpstream(val sessionId: SessionId) extends UpstreamSession:
     /** A frame for a session that is no longer paired is dropped: its data channel closed meanwhile. */
-    def send(frame: String): Unit = sessions.get().get(sessionId).map(_.link) match
-      case Some(Link.Paired(channel))     => channel.send(frame = frame)
-      case Some(Link.Identified(channel)) => channel.send(frame = frame)
-      case Some(
-            Link.Unclaimed | Link.Claimed(_) | Link.Attached(_) | Link.AwaitingEnd(_) | Link.DataEnded |
-            Link.ClosedEarly
-          ) | None =>
-        ()
+    def send(frame: String): Unit =
+      val channel = sessions.get().get(sessionId).map(_.link) match
+        case Some(Link.Paired(open))     => Some(open)
+        case Some(Link.Identified(open)) => Some(open)
+        case Some(
+              Link.Unclaimed | Link.Claimed(_) | Link.Attached(_) | Link.AwaitingEnd(_) | Link.DataEnded |
+              Link.ClosedEarly
+            ) | None =>
+          None
+      channel.foreach { open =>
+        open.send(frame                 = frame)
+        sessionLog.countFrame(utf8Bytes = AgentSessions.utf8Length(frame = frame))
+      }
 
     def close(): Unit = end(sessionId = sessionId)
 
@@ -334,6 +350,9 @@ object AgentSessions:
   private val SessionEndedGraceMillis = 1000L
 
   private val UnsendableCloseCodes = Set(1005, 1006, 1015)
+
+  private def utf8Length(frame: String): Long =
+    frame.getBytes(StandardCharsets.UTF_8).length.toLong
 
   private def closeFor(code: Option[Int], reason: String): ObsClose = code match
     case Some(value) if !UnsendableCloseCodes.contains(value) => ObsClose(code = value, reason = reason)

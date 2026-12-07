@@ -24,6 +24,7 @@ import com.worxbend.obsctl.relay.application.{
   ConfigurationChanges,
   CurrentTrustRegistry,
   DescribeConfiguration,
+  SessionLog,
 }
 import com.worxbend.obsctl.relay.domain.{
   AgentPresence,
@@ -39,10 +40,14 @@ import com.worxbend.obsctl.relay.domain.{
 }
 import java.nio.file.Path
 import java.security.SecureRandom
+import java.time.{Clock, Duration}
 import wvlet.uni.design.Design
 
 /** The relay's only composition root. Tests override bindings by adding a design to it. */
 object RelayDesign:
+  // Not a config key (SPEC 11). A minute is enough to follow a live session without a line per frame.
+  private val SessionReportInterval = Duration.ofSeconds(60)
+
   def of(config: RelayConfig): Design =
     relay(source = FixedRelayConfigSource(config = config))
 
@@ -62,6 +67,9 @@ object RelayDesign:
   private def relay(source: RelayConfigSource): Design =
     Design.newDesign
       .bindInstance[RelayConfigSource](source)
+      .bindInstance[SessionLog](SessionLog(interval = SessionReportInterval, clock = Clock.systemUTC()))
+      .onStart(_.start())
+      .onShutdown(_.stop())
       .bindImpl[TrustRegistry, CurrentTrustRegistry]
       .bindSingleton[DescribeConfiguration]
       .bindInstance[SecureRandom](SecureRandom())

@@ -1,7 +1,7 @@
 package com.worxbend.obsctl.agent.application
 
 import com.worxbend.obsctl.agent.{AgentTestDesign, Closed, LoopbackGatewayDialer, ScriptedDataChannel, ScriptedRelay}
-import com.worxbend.obsctl.agent.AgentConfigFixture.{AgentText, ObsPassword}
+import com.worxbend.obsctl.agent.AgentConfigFixture.{AgentText, IdentityPassword, ObsPassword}
 import com.worxbend.obsctl.agent.adapter.{RecordingSink, UniObsConnector}
 import com.worxbend.obsctl.agent.domain.{
   GatewayDialer,
@@ -27,8 +27,11 @@ import com.worxbend.obsctl.protocol.tunnel.{
 }
 import com.worxbend.obsctl.testkit.{FakeObsServer, FakeObsSettings}
 import java.net.ServerSocket
-import java.util.concurrent.{CompletableFuture, CopyOnWriteArrayList, CountDownLatch, TimeUnit}
+import java.nio.charset.StandardCharsets
+import java.time.{Clock, Duration}
+import java.util.concurrent.{CompletableFuture, ConcurrentLinkedQueue, CopyOnWriteArrayList, CountDownLatch, TimeUnit}
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.logging.{Handler, Level, Logger, LogRecord}
 import scala.concurrent.duration.DurationInt
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
@@ -51,6 +54,27 @@ class AgentSessionsTest extends UniTest:
 
   private def openSession(sessionId: SessionId): RelayMessage.OpenSession =
     RelayMessage.OpenSession(sessionId = sessionId, rpcVersion = 1, eventSubscriptions = Some(obsctlSubscriptions))
+
+  private def idleLog: SessionLog =
+    SessionLog(interval = Duration.ofHours(1), clock = Clock.systemUTC())
+
+  private def idleSessions(obs: ObsConnector, gateway: GatewayDialer): AgentSessions =
+    AgentSessions(obs = obs, gateway = gateway, sessionLog = idleLog)
+
+  private def logged(body: => Unit): Vector[String] =
+    val records = ConcurrentLinkedQueue[String]()
+    val handler = new Handler:
+      setLevel(Level.ALL)
+      override def publish(record: LogRecord): Unit = records.add(record.getMessage): Unit
+      override def flush(): Unit                    = ()
+      override def close(): Unit                    = ()
+    val _    = wvlet.uni.log.Logger.rootLogger
+    val root = Logger.getLogger("")
+    root.addHandler(handler)
+    try
+      body
+      records.asScala.toVector
+    finally root.removeHandler(handler)
 
   /** A port nothing listens on. */
   private def closedPort(): Int = Using.resource(ServerSocket(0))(_.getLocalPort)
@@ -280,7 +304,7 @@ class AgentSessionsTest extends UniTest:
   test("a defect after SessionReady does not send SessionFailed") {
     val pipe     = HeldPipe(queuedBytes = 0L)
     val messages = CopyOnWriteArrayList[AgentMessage]()
-    val sessions = AgentSessions(
+    val sessions = idleSessions(
       obs     = FixedObs(pipe = pipe),
       gateway = DataLinkDialer(link = HeldLink(queuedBytes = 0L), beforeReturn = () => ()),
     )
@@ -302,7 +326,7 @@ class AgentSessionsTest extends UniTest:
     val obs       = ClosingObs(sinkReady = sinkReady)
     val link      = HeldLink(queuedBytes = 0L)
     val messages  = CopyOnWriteArrayList[AgentMessage]()
-    val sessions  = AgentSessions(obs = obs, gateway = DataLinkDialer(link = link, beforeReturn = obs.closeFromObs))
+    val sessions  = idleSessions(obs = obs, gateway = DataLinkDialer(link = link, beforeReturn = obs.closeFromObs))
     sessions.open(request = openSession(sessionId = firstSession), reply = message => messages.add(message): Unit)
     sinkReady.await(5, TimeUnit.SECONDS) shouldBe true
     eventually(messages.asScala.exists(_.isInstanceOf[AgentMessage.SessionFailed])) shouldBe true
@@ -316,7 +340,7 @@ class AgentSessionsTest extends UniTest:
     val sinkReady = CountDownLatch(1)
     val obs       = ClosingObs(sinkReady = sinkReady)
     val messages  = CopyOnWriteArrayList[AgentMessage]()
-    val sessions  = AgentSessions(obs = obs, gateway = FailingDataDialer(beforeReturn = obs.closeFromObs))
+    val sessions  = idleSessions(obs = obs, gateway = FailingDataDialer(beforeReturn = obs.closeFromObs))
     sessions.open(request = openSession(sessionId = firstSession), reply = message => messages.add(message): Unit)
     sinkReady.await(5, TimeUnit.SECONDS) shouldBe true
     eventually(messages.asScala.exists(_.isInstanceOf[AgentMessage.SessionFailed])) shouldBe true
@@ -330,7 +354,7 @@ class AgentSessionsTest extends UniTest:
     val release  = CountDownLatch(1)
     val pipe     = HeldPipe(queuedBytes = 0L)
     val messages = CopyOnWriteArrayList[AgentMessage]()
-    val sessions = AgentSessions(
+    val sessions = idleSessions(
       obs     = BlockingObs(entered = entered, release = release, pipe = pipe),
       gateway = DataLinkDialer(link = HeldLink(queuedBytes = 0L), beforeReturn = () => ()),
     )
@@ -347,7 +371,7 @@ class AgentSessionsTest extends UniTest:
     val pipe     = CountingPipe(queuedBytes = OutboundBound.MaxQueuedBytes, sent = sent)
     val ready    = CountDownLatch(1)
     val dialer   = CapturingDialer(link = HeldLink(queuedBytes = 0L))
-    val sessions = AgentSessions(obs = FixedObs(pipe = pipe), gateway = dialer)
+    val sessions = idleSessions(obs = FixedObs(pipe = pipe), gateway = dialer)
     sessions.open(
       request = openSession(sessionId = firstSession),
       reply   = {
@@ -365,7 +389,7 @@ class AgentSessionsTest extends UniTest:
     val pipe     = HeldPipe(queuedBytes = 0L)
     val messages = CopyOnWriteArrayList[AgentMessage]()
     val frame    = "z" * (OutboundBound.MaxQueuedBytes.toInt + 1)
-    val sessions = AgentSessions(
+    val sessions = idleSessions(
       obs     = EarlyFlood(pipe = pipe, frame = frame),
       gateway = DataLinkDialer(link = HeldLink(queuedBytes = 0L), beforeReturn = () => ()),
     )
@@ -411,6 +435,58 @@ class AgentSessionsTest extends UniTest:
     }
   }
 
+  test("an OBS authentication failure is logged with the session id and the reason") {
+    val heard    = CountDownLatch(1)
+    val messages = CopyOnWriteArrayList[AgentMessage]()
+    val lines    = logged {
+      idleSessions(obs = AuthFailObs(), gateway = FailingDataDialer(beforeReturn = () => ())).open(
+        request = openSession(sessionId = firstSession),
+        reply   = message =>
+          messages.add(message): Unit
+          heard.countDown(),
+      )
+      heard.await(5, TimeUnit.SECONDS) shouldBe true
+    }
+    messages.asScala.toVector shouldBe Vector(
+      AgentMessage.SessionFailed(sessionId = firstSession, reason = SessionFailure.ObsAuthFailed)
+    )
+    lines.exists { line =>
+      line.contains(s"session=${firstSession.text}") && line.contains("reason=ObsAuthFailed") &&
+      line.contains("refusal.ObsAuthFailed=1") && !line.contains("caller=")
+    } shouldBe true
+    val text = lines.mkString
+    text shouldNotContain ObsPassword
+    text shouldNotContain IdentityPassword
+  }
+
+  test("a frame equal to the OBS password is counted under the session id and stays out of the log") {
+    val pipe     = HeldPipe(queuedBytes = 0L)
+    val dialer   = CapturingDialer(link = HeldLink(queuedBytes = 0L))
+    val ready    = CountDownLatch(1)
+    val sessions = idleSessions(obs = FixedObs(pipe = pipe), gateway = dialer)
+    val lines    = logged {
+      sessions.open(
+        request = openSession(sessionId = firstSession),
+        reply   = {
+          case _: AgentMessage.SessionReady => ready.countDown()
+          case _                            => ()
+        },
+      )
+      ready.await(5, TimeUnit.SECONDS) shouldBe true
+      dialer.sink.received(link = dialer.link, frame = ObsPassword)
+      sessions.cancel(sessionId = firstSession)
+      pipe.closed.get(5, TimeUnit.SECONDS): Unit
+    }
+    val bytes = ObsPassword.getBytes(StandardCharsets.UTF_8).length.toLong
+    lines.exists { line =>
+      line.contains(s"session=${firstSession.text}") && line.contains("event=ended") && line.contains("frames=1") &&
+      line.contains(s"bytes=$bytes")
+    } shouldBe true
+    val text = lines.mkString
+    text shouldNotContain ObsPassword
+    text shouldNotContain IdentityPassword
+  }
+
 /** An identified OBS connection whose close the test waits for. */
 final private class HeldPipe(val queuedBytes: Long) extends ObsPipe:
   val closed = CompletableFuture[Int]()
@@ -438,6 +514,15 @@ final private class HeldLink(val queuedBytes: Long) extends GatewayLink:
   def send(frame: String): Unit = ()
 
   def close(code: Int, reason: String): Unit = closed.complete(code): Unit
+
+/** `open` fails authentication and never dials. */
+final private class AuthFailObs extends ObsConnector:
+  def open(request: ObsSessionRequest, sink: ObsFrameSink): Either[SessionFailure, ObsPipe] =
+    Left(SessionFailure.ObsAuthFailed)
+
+  def watch(sink: ObsFrameSink): Either[SessionFailure, ObsSight] = Left(SessionFailure.ObsUnreachable)
+
+  def probe(): ObsStatus = ObsConnector.Unreachable
 
 /** `open` returns `pipe` at once. */
 final private class FixedObs(pipe: ObsPipe) extends ObsConnector:

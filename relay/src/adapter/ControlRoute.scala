@@ -2,7 +2,7 @@ package com.worxbend.obsctl.relay.adapter
 
 import com.worxbend.obsctl.kernel.CertificateFingerprint
 import com.worxbend.obsctl.protocol.tunnel.{RelayMessage, TunnelProtocol}
-import com.worxbend.obsctl.relay.application.{AdmitAgent, AgentControl}
+import com.worxbend.obsctl.relay.application.{AdmitAgent, AgentControl, SessionLog}
 import com.worxbend.obsctl.relay.domain.ControlChannel
 import wvlet.uni.http.{
   HttpStatus,
@@ -19,13 +19,15 @@ import wvlet.uni.rx.Rx
 /** `/agent/v1/control` on the TLS-side listener: only the agent's certificate opens it, and its socket feeds
   * `AgentControl`.
   */
-final class ControlRoute(admit: AdmitAgent, control: AgentControl) extends LogSupport:
+final class ControlRoute(admit: AdmitAgent, control: AgentControl, sessionLog: SessionLog) extends LogSupport:
   /** Runs before the upgrade, so a refused caller never gets a WebSocket (SPEC 4.2 rule 2). */
   val filter: RxHttpFilter = RxHttpFilter { (request, next) =>
     admit(certificateHeader = request.headerValues(TunnelProtocol.Headers.ClientCert)) match
       case Right(fingerprint) => next.handle(request.withAttribute(ControlRoute.AgentCertificate, fingerprint))
       case Left(refusal)      =>
-        warn(s"refused the control route to ${CallerAddress.of(request = request)}: ${refusal.message}")
+        val caller = CallerAddress.of(request = request)
+        warn(s"refused the control route to $caller: ${refusal.message}")
+        sessionLog.refused(session = SessionLog.NoSession, reason = refusal.productPrefix, caller = caller)
         Rx.single(Response(HttpStatus.Forbidden_403))
   }
 

@@ -29,6 +29,7 @@ final class ClientHandshakes(
   opener:        SessionOpener,
   random:        SecureRandom,
   lockout:       ClientLockout,
+  sessionLog:    SessionLog,
 ) extends OpenClients
     with SessionCapacity:
   private val open      = AtomicReference(Set.empty[OpenSocket])
@@ -71,7 +72,7 @@ final class ClientHandshakes(
           code        = ObsCloseCode.SessionInvalidated.code,
           reason      = "certificate removed",
         )
-        HandshakeSession.closed(connection = connection, opener = opener, caller = caller)
+        HandshakeSession.closed(connection = connection, opener = opener, caller = caller, sessionLog = sessionLog)
       case ClientOrigin.Plain | ClientOrigin.Tls(_) =>
         val config = configuration.current
         HandshakeSession.begin(
@@ -85,6 +86,7 @@ final class ClientHandshakes(
           caller             = caller,
           identifyTimeout    = config.limits.identifyTimeout,
           outboundLimitBytes = config.limits.maxMessageBytes,
+          sessionLog         = sessionLog,
         )
 
   private def isTrustedClient(fingerprint: CertificateFingerprint): Boolean =

@@ -1,7 +1,7 @@
 package com.worxbend.obsctl.relay.adapter
 
 import com.worxbend.obsctl.protocol.tunnel.{SessionId, TunnelProtocol}
-import com.worxbend.obsctl.relay.application.{AdmitData, AgentSessions}
+import com.worxbend.obsctl.relay.application.{AdmitData, AgentSessions, SessionLog}
 import com.worxbend.obsctl.relay.domain.{DataChannel, DataRefusal}
 import wvlet.uni.http.{
   HttpStatus,
@@ -18,7 +18,7 @@ import wvlet.uni.rx.Rx
 /** `/agent/v1/data` on the TLS-side listener: the agent's certificate and a session waiting for its channel open it,
   * and its socket carries that session's OBS frames unchanged (SPEC 4.3).
   */
-final class DataRoute(admit: AdmitData, sessions: AgentSessions) extends LogSupport:
+final class DataRoute(admit: AdmitData, sessions: AgentSessions, sessionLog: SessionLog) extends LogSupport:
   /** Runs before the upgrade, so a refused caller never gets a WebSocket (SPEC 4.2 rule 2). */
   val filter: RxHttpFilter = RxHttpFilter { (request, next) =>
     admit(
@@ -27,7 +27,13 @@ final class DataRoute(admit: AdmitData, sessions: AgentSessions) extends LogSupp
     ) match
       case Right(sessionId) => next.handle(request.withAttribute(DataRoute.Claimed, sessionId))
       case Left(refusal)    =>
-        warn(s"refused the data route to ${CallerAddress.of(request = request)}: ${refusal.message}")
+        val caller = CallerAddress.of(request = request)
+        warn(s"refused the data route to $caller: ${refusal.message}")
+        sessionLog.refused(
+          session = DataRoute.sessionOf(refusal = refusal),
+          reason  = DataRoute.reasonOf(refusal = refusal),
+          caller  = caller,
+        )
         Rx.single(Response(DataRoute.statusOf(refusal = refusal)))
   }
 
@@ -36,6 +42,15 @@ final class DataRoute(admit: AdmitData, sessions: AgentSessions) extends LogSupp
 object DataRoute:
   /** The session the filter claimed for this upgrade. */
   private[adapter] val Claimed: RequestAttribute[SessionId] = RequestAttribute("obsctl.claimed-session")
+
+  private def sessionOf(refusal: DataRefusal): String = refusal match
+    case DataRefusal.NoWaitingSession(sessionId)                    => sessionId.text
+    case DataRefusal.NotTheAgent(_) | DataRefusal.UnreadableSession => SessionLog.NoSession
+
+  private def reasonOf(refusal: DataRefusal): String = refusal match
+    case DataRefusal.NotTheAgent(inner)  => inner.productPrefix
+    case DataRefusal.UnreadableSession   => "UnreadableSession"
+    case DataRefusal.NoWaitingSession(_) => "NoWaitingSession"
 
   private def statusOf(refusal: DataRefusal): HttpStatus = refusal match
     case DataRefusal.NotTheAgent(_)      => HttpStatus.Forbidden_403

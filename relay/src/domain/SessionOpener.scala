@@ -1,5 +1,7 @@
 package com.worxbend.obsctl.relay.domain
 
+import com.worxbend.obsctl.protocol.tunnel.SessionId
+
 /** Opens the upstream OBS session of an authenticated client (SPEC 4.2 rule 5); `AgentSessions` does it through the
   * agent.
   */
@@ -25,8 +27,14 @@ trait ClientSession:
   /** The upstream closed with this code; the client is closed too (SPEC 4.2 rule 8). */
   def upstreamClosed(code: Int, reason: String): Unit
 
+  /** Stored before `open` can block in `send`, so a refusal during that wait still has an id. */
+  def adopt(sessionId: SessionId): Unit = ()
+
 /** Where an identified client's frames go. */
 trait UpstreamSession:
+  /** The id `open` returned with this upstream. */
+  def sessionId: SessionId
+
   def send(frame: String): Unit
 
   /** The client is gone, or was closed before Identified. Closing twice is harmless. */
