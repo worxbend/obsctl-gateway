@@ -6,19 +6,18 @@ import mill.*
 import mill.scalalib.*
 
 // Policy: always the latest stable release of everything. Check before changing; do not copy older pins.
-object Versions {
-  val scala = "3.10.1"
-  val jvm = "temurin:27"
-  val graalVm = "graalvm-community:25" // newest GraalVM line; there is none for JDK 26 or 27
-  val uni = "2026.3.18"
+object Versions:
+  val scala              = "3.10.1"
+  val jvm                = "temurin:27"
+  val graalVm            = "graalvm-community:25" // newest GraalVM line; there is none for JDK 26 or 27
+  val uni                = "2026.3.19"
   val obsWebSocketClient = "0.3.0"
   val testcontainers     = "2.0.5"
-}
 
 /** Conventions shared by every module. */
-trait ObsctlScalaModule extends ScalaModule {
-  def scalaVersion = Versions.scala
-  def jvmVersion = Versions.jvm
+trait ObsctlScalaModule extends ScalaModule:
+  def scalaVersion  = Versions.scala
+  def jvmVersion    = Versions.jvm
   def scalacOptions = Seq(
     "-deprecation",
     "-feature",
@@ -27,15 +26,13 @@ trait ObsctlScalaModule extends ScalaModule {
     "-Wvalue-discard",
     "-Wnonunit-statement",
     // The agent runs on GraalVM 25, so no module may use a JDK API newer than 25.
-    "-release:25"
+    "-release:25",
   )
 
   // Uni publishes every release to its own repository; Maven Central lags behind.
   def repositories = super.repositories() ++ Seq("https://repo.wvlet.org/maven2")
-  def mvnDeps = Seq(mvn"org.wvlet.uni::uni::${Versions.uni}")
+  def mvnDeps      = Seq(mvn"org.wvlet.uni::uni::${Versions.uni}")
 
-  trait UniTests extends ScalaTests {
-    def mvnDeps = Seq(mvn"org.wvlet.uni::uni-test::${Versions.uni}")
+  trait UniTests extends ScalaTests:
+    def mvnDeps       = Seq(mvn"org.wvlet.uni::uni-test::${Versions.uni}")
     def testFramework = "wvlet.uni.test.Framework"
-  }
-}
