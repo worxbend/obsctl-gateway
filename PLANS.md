@@ -463,7 +463,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `site/`, `.github/workflows/pages.yml`.
   - Accept: the site builds in CI and has the six pages. S16 is judged by the owner at CP5.
   - Verify: link to the CI run.
-- [ ] **T5.3 Observability** (M)
+- [x] **T5.3 Observability** (M)
   - Do: one-line structured logs carrying a session id; counters for sessions, frames, bytes and refusals by reason, logged at session end and at an interval. No new dependency.
   - Read: SPEC 5 (Logging).
   - Depends: T4.4.
