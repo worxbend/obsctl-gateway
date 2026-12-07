@@ -1,0 +1,229 @@
+name: Release
+
+# A version tag publishes the relay image and a GitHub Release of the agent
+# binaries. workflow_dispatch builds the same binaries, pushes the image only
+# as :dispatch, uploads those files to the run, and does not open a Release.
+# Neither run pushes :latest. A push to main does not start this workflow.
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/worxbend/obsctl-relay
+
+jobs:
+  agent:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86_64
+            os: ubuntu-24.04
+            expected: Linux-x86_64
+            asset: obsctl-agent-linux-x86_64
+          - name: macOS arm64
+            os: macos-15
+            expected: Darwin-arm64
+            asset: obsctl-agent-macos-arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Mill downloads its own launcher, JDK, GraalVM and dependencies; keep them between runs.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/mill
+            ~/.cache/coursier
+          key: mill-${{ runner.os }}-${{ hashFiles('mill', 'build.mill', '**/package.mill', '**/package.mill.yaml') }}
+          restore-keys: mill-${{ runner.os }}-
+
+      - name: C compiler and zlib
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --yes build-essential zlib1g-dev
+
+      - name: Native image
+        run: ./mill agent.nativeImage
+
+      - name: Binary and checksum
+        env:
+          ASSET: ${{ matrix.asset }}
+          EXPECTED: ${{ matrix.expected }}
+        run: |
+          set -euo pipefail
+          test "$(uname -s)-$(uname -m)" = "$EXPECTED"
+          src="$PWD/out/agent/nativeImage.dest/native-executable"
+          test -x "$src"
+          mkdir -p dist
+          cp "$src" "dist/$ASSET"
+          (
+            cd dist
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum -- "$ASSET" > "$ASSET.sha256"
+            else
+              shasum -a 256 -- "$ASSET" > "$ASSET.sha256"
+            fi
+            grep -Eq "^[0-9a-f]{64}  ${ASSET}$" "$ASSET.sha256"
+          )
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.asset }}
+          path: |
+            dist/${{ matrix.asset }}
+            dist/${{ matrix.asset }}.sha256
+          if-no-files-found: error
+
+  image:
+    name: Relay image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/mill
+            ~/.cache/coursier
+          key: mill-${{ runner.os }}-${{ hashFiles('mill', 'build.mill', '**/package.mill', '**/package.mill.yaml') }}
+          restore-keys: mill-${{ runner.os }}-
+
+      - name: Image tag
+        id: image
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
+            tag=dispatch
+          elif [[ "$EVENT_NAME" == push && "$REF" == refs/tags/* ]]; then
+            tag="$REF_NAME"
+          else
+            echo "refusing event ${EVENT_NAME}" >&2
+            exit 1
+          fi
+          if [[ "$tag" == latest ]]; then
+            echo "refusing to push :latest" >&2
+            exit 1
+          fi
+          if [[ "$tag" != dispatch && ! "$tag" =~ ^v[0-9]+[.][0-9]+[.][0-9]+(-[A-Za-z0-9._-]+)?$ ]]; then
+            echo "refusing image tag" >&2
+            exit 1
+          fi
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+          printf 'ref=%s:%s\n' "$IMAGE" "$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Relay assembly
+        run: ./mill --no-daemon relay.imageBinary
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Provenance stays off. This token has packages:write, not id-token:write.
+      - name: Build and push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: deploy/relay
+          file: deploy/relay/Dockerfile
+          build-contexts: binary=out/relay/imageBinary.dest
+          platforms: linux/amd64,linux/arm64
+          provenance: false
+          sbom: false
+          push: true
+          tags: ${{ steps.image.outputs.ref }}
+
+  publish:
+    name: GitHub Release
+    needs: [agent, image]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      # This job keeps the checkout token. gh reads GH_TOKEN. Other checkouts do not.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: true
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: obsctl-agent-*
+          path: dist
+          merge-multiple: true
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+(-[A-Za-z0-9._-]+)?$ ]]; then
+            echo "refusing release tag" >&2
+            exit 1
+          fi
+          test -s dist/obsctl-agent-linux-x86_64
+          test -s dist/obsctl-agent-linux-x86_64.sha256
+          test -s dist/obsctl-agent-macos-arm64
+          test -s dist/obsctl-agent-macos-arm64.sha256
+          (
+            cd dist
+            sha256sum -c obsctl-agent-linux-x86_64.sha256
+            sha256sum -c obsctl-agent-macos-arm64.sha256
+          )
+          notes="${RUNNER_TEMP}/release-notes.md"
+          printf '%s\n' \
+            "Agent binaries for ${TAG}." \
+            "" \
+            "obsctl-agent-linux-x86_64 and obsctl-agent-linux-x86_64.sha256" \
+            "obsctl-agent-macos-arm64 and obsctl-agent-macos-arm64.sha256" \
+            "" \
+            "Relay image: ${IMAGE}:${TAG} (linux/amd64 and linux/arm64)." \
+            "This release does not publish :latest." \
+            "GitHub stores these assets without the executable bit. Install the binary with mode 0755." \
+            > "$notes"
+          args=(
+            release create "$TAG"
+            dist/obsctl-agent-linux-x86_64
+            dist/obsctl-agent-linux-x86_64.sha256
+            dist/obsctl-agent-macos-arm64
+            dist/obsctl-agent-macos-arm64.sha256
+            --repo "${GITHUB_REPOSITORY}"
+            --title "$TAG"
+            --notes-file "$notes"
+          )
+          if [[ "$TAG" == *-* ]]; then
+            args+=(--prerelease)
+          fi
+          gh "${args[@]}"
