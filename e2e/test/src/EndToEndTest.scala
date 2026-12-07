@@ -251,28 +251,52 @@ class EndToEndTest extends UniTest:
   }
 
   test("S8: neither password appears in anything the stack logs during a run") {
-    val (_, lines) = LogCapture.during {
+    val frame             = """{"op":6,"d":{"requestType":"GetVersion","requestId":"s8-frame-9c4d"}}"""
+    val (captured, lines) = LogCapture.during {
       withStack { stack =>
         fullSession(stack = stack).isRight shouldBe true
         connect(stack = stack, password = "not-the-gateway-password")(_ => ()).isLeft shouldBe true
+        val (client, proof, identifyFrame) = openIdentified(stack = stack)
+        client.send(text = frame)
+        val fake                           = fakeOf(stack)
+        eventually(deadline = deadline)(fake.received.exists(_.text == frame)) shouldBe true
+        capturedTraffic(fake = fake, proof = proof, identifyFrame = identifyFrame, frame = frame)
       }
     }
     // The capture must see the stack's logs, or the scan below proves nothing.
     lines.exists(_.contains("online; OBS reachable: true")) shouldBe true
+    val text = lines.mkString("\n")
     lines.filter(line => line.contains(GatewayPassword) || line.contains(ObsPassword)) shouldBe Vector.empty
+    captured.authentications.foreach(authentication => text.contains(authentication) shouldBe false)
+    captured.frames.foreach(body => text.contains(body) shouldBe false)
   }
 
   /** A client that has passed Identify, so a later frame is OBS's to answer. */
   private def identified(stack: RunningStack): WireClient =
+    val (client, _, _) = openIdentified(stack = stack)
+    client
+
+  private def openIdentified(stack: RunningStack): (WireClient, String, String) =
     val client = WireClient.connect(url = stack.clientUrl)
     val hello  = HandshakeCodec.decodeHello(text = client.nextText()).fold(error => fail(error.toString), identity)
     val proof  = ObsAuthentication.respond(
       password   = Sensitive(GatewayPassword),
       parameters = hello.authentication.getOrElse(fail("the relay's Hello asks for no password")),
     )
-    client.send(text = s"""{"op":1,"d":{"rpcVersion":1,"authentication":"$proof"}}""")
+    val identifyFrame = s"""{"op":1,"d":{"rpcVersion":1,"authentication":"$proof"}}"""
+    client.send(text = identifyFrame)
     HandshakeCodec.decodeIdentified(text = client.nextText()).isRight shouldBe true
-    client
+    (client, proof, identifyFrame)
+
+  private def capturedTraffic(fake: FakeObsServer, proof: String, identifyFrame: String, frame: String)
+    : CapturedSecrets =
+    val fromObs         = fake.received.map(_.text)
+    val authentications = (fromObs.flatMap(authenticationOf) :+ proof).filter(_.nonEmpty).distinct
+    val frames          = (fromObs :+ identifyFrame :+ frame).filter(_.nonEmpty).distinct
+    CapturedSecrets(authentications = authentications, frames = frames)
+
+  private def authenticationOf(text: String): Option[String] =
+    HandshakeCodec.decodeIdentify(text).toOption.flatMap(_.authentication)
 
   test("S2: an OBS close code reaches the client unchanged, including 4008 after a second Identify") {
     withStack { stack =>
@@ -323,3 +347,7 @@ private object WireClient:
     client
 
 final private case class WireClose(code: Int, reason: String)
+
+/** Authentication strings and frame bodies from one S8 run. Neither may be printed. */
+final private case class CapturedSecrets(authentications: Vector[String], frames: Vector[String]):
+  override def toString: String = "CapturedSecrets(<redacted>)"

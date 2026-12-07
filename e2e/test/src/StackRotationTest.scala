@@ -14,6 +14,7 @@ import com.worxbend.obsctl.kernel.{
   Sensitive,
   StopSignal,
 }
+import com.worxbend.obsctl.protocol.obs.HandshakeCodec
 import com.worxbend.obsctl.protocol.tunnel.TunnelProtocol
 import com.worxbend.obsctl.relay.Main as RelayMain
 import java.io.{ByteArrayOutputStream, PrintStream}
@@ -125,12 +126,14 @@ class StackRotationTest extends UniTest:
   }
 
   test("S8: no password or key material appears in logs during the stack runs") {
-    runStack(secrets()) { (stack, _, _) =>
+    val scan = secrets()
+    runStack(scan) { (stack, _, _) =>
       val pins = Set(stack.material.relayFingerprint)
       version(stack = stack, file = stack.material.clientIdentity, pins = pins) shouldBe Right(ObsVersion)
       versionPassword(stack = stack, file = stack.material.clientIdentity, pins = pins, password = WrongPassword) match
         case Left(ObsError.Authentication(_, Some(4009))) => ()
         case other                                        => fail(s"expected authentication close 4009, got $other")
+      rememberTraffic(scan = scan, stack = stack)
     }
   }
 
@@ -187,6 +190,16 @@ class StackRotationTest extends UniTest:
       scan.check(logs = run.logs + "\n" + jvm.mkString("\n"))
       run.answer
     finally root.removeHandler(live)
+
+  private def rememberTraffic(scan: SecretScan, stack: EdgeStack.Fixture): Unit =
+    val fake = stack.fake.getOrElse(fail("the local stack has no OBS"))
+    fake.received.map(_.text).foreach { text =>
+      HandshakeCodec.decodeIdentify(text).foreach { identify =>
+        identify.authentication.foreach(scan.rememberAuthentication)
+        scan.rememberFrame(text)
+      }
+      if text.contains("\"requestType\"") then scan.rememberFrame(text)
+    }
 
   private def secrets(): SecretScan =
     val scan = SecretScan()
@@ -545,8 +558,10 @@ class StackRotationTest extends UniTest:
     override def toString: String = "LiveLog(<redacted>)"
 
   final private class SecretScan:
-    private val passwords = ListBuffer.empty[String]
-    private val keys      = ListBuffer.empty[String]
+    private val passwords       = ListBuffer.empty[String]
+    private val keys            = ListBuffer.empty[String]
+    private val authentications = ListBuffer.empty[String]
+    private val frames          = ListBuffer.empty[String]
 
     def rememberPassword(secret: Sensitive[String]): Unit =
       passwords += secret.reveal: Unit
@@ -554,12 +569,24 @@ class StackRotationTest extends UniTest:
     def rememberKey(text: String): Unit =
       if text.nonEmpty then keys += text: Unit
 
+    def rememberAuthentication(text: String): Unit =
+      if text.nonEmpty then authentications += text: Unit
+
+    def rememberFrame(text: String): Unit =
+      if text.nonEmpty then frames += text: Unit
+
     def check(logs: String): Unit =
       Sentinels.foreach { marker =>
         if !logs.contains(marker) then fail(s"the stack logs are missing '$marker'")
       }
       passwords.foreach { password =>
         logs.contains(password) shouldBe false
+      }
+      authentications.foreach { authentication =>
+        logs.contains(authentication) shouldBe false
+      }
+      frames.foreach { frame =>
+        logs.contains(frame) shouldBe false
       }
       if PrivateKey.findFirstIn(logs).isDefined then fail("a private key appeared in the stack logs")
       keys.foreach { key =>

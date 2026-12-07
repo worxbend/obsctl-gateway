@@ -28,9 +28,12 @@ object IssuedRelay:
   private val Script         = Path.of("deploy", "certs", "new-cert.sh")
 
   def issue(directory: Path): Either[String, IssuedRelay] =
+    issue(directory = directory, address = Loopback)
+
+  def issue(directory: Path, address: String): Either[String, IssuedRelay] =
     val secret = password()
     StackFiles.find(relative = Script).flatMap { script =>
-      run(script = script, directory = directory, password = secret).flatMap { text =>
+      run(script = script, directory = directory, address = address, password = secret).flatMap { text =>
         issued(directory = directory, text = text, password = secret)
       }
     }
@@ -51,8 +54,8 @@ object IssuedRelay:
         }
       case _ => Left("new-cert.sh did not print the key, certificate and PKCS#12 paths")
 
-  private def run(script: Path, directory: Path, password: Sensitive[String]): Either[String, String] =
-    val command = ProcessBuilder("bash", script.toString, "relay", Name, directory.toString, Loopback)
+  private def run(script: Path, directory: Path, address: String, password: Sensitive[String]): Either[String, String] =
+    val command = ProcessBuilder("bash", script.toString, "relay", Name, directory.toString, address)
     command.environment().put("OBSCTL_PKCS12_PASSWORD", password.reveal): Unit
     command.redirectErrorStream(true)
     try

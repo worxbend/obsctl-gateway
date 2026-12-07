@@ -24,10 +24,12 @@ final class ScriptedRelay private (
   /** No data channel is waiting to be taken by `nextDataChannel`. */
   def hasNoNewDataChannel: Boolean = dataChannels.isEmpty
 
-  def nextMessage(): AgentMessage =
-    val text = Option(recorder.texts.poll(ScriptedRelay.TimeoutMillis, TimeUnit.MILLISECONDS))
+  def nextText(): String =
+    Option(recorder.texts.poll(ScriptedRelay.TimeoutMillis, TimeUnit.MILLISECONDS))
       .getOrElse(throw AssertionError("no control message from the agent"))
-    AgentMessage.fromJson(text = text).fold(error => throw AssertionError(error.message), identity)
+
+  def nextMessage(): AgentMessage =
+    AgentMessage.fromJson(text = nextText()).fold(error => throw AssertionError(error.message), identity)
 
   def send(message: RelayMessage): Unit = sendText(text = message.toJson)
 

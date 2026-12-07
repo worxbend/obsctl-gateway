@@ -30,6 +30,7 @@ import java.net.ServerSocket
 import java.nio.charset.StandardCharsets
 import java.time.{Clock, Duration}
 import java.util.concurrent.{CompletableFuture, ConcurrentLinkedQueue, CopyOnWriteArrayList, CountDownLatch, TimeUnit}
+import scala.collection.mutable.ArrayBuffer
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.logging.{Handler, Level, Logger, LogRecord}
 import scala.concurrent.duration.DurationInt
@@ -81,6 +82,16 @@ class AgentSessionsTest extends UniTest:
 
   private def withFakeObs[A](settings: FakeObsSettings)(body: FakeObsServer => A): A =
     Using.resource(FakeObsServer.start(settings = settings))(body)
+
+  /** Keeps every control frame the agent sends, starting with `AgentHello`, so a test can scan the JSON itself. */
+  private def controlTexts(obsUrl: String, taken: ArrayBuffer[String])(body: ScriptedRelay => Unit): Unit =
+    Using.resource(ScriptedRelay.start()) { relay =>
+      val gateway = LoopbackGatewayDialer(port = relay.port, certificate = AgentText)
+      AgentTestDesign.of(obsUrl = obsUrl, gateway = gateway).run { (control: RelayControl) =>
+        control.connect().fold(problem => fail(problem.detail), _ => taken += relay.nextText()): Unit
+        body(relay)
+      }
+    }
 
   /** The agent, with OBS at `obsUrl`, connected to a fresh scripted relay whose `AgentHello` is already read. */
   private def withAgent[A](obsUrl: String)(body: ScriptedRelay => A): A =
@@ -170,6 +181,33 @@ class AgentSessionsTest extends UniTest:
         HandshakeCodec.decodeIdentify(identify).map(_.eventSubscriptions) shouldBe Right(None)
       }
     }
+  }
+
+  test("a successful session, a failed session, and the control JSON the agent produces omit the OBS password") {
+    val control = ArrayBuffer.empty[String]
+    val lines   = logged {
+      withFakeObs(settings = protectedObs) { fake =>
+        controlTexts(obsUrl = fake.url, taken = control) { relay =>
+          relay.send(message = openSession(sessionId = firstSession))
+          val ready = relay.nextText()
+          control += ready: Unit
+          AgentMessage.fromJson(text = ready) shouldBe
+            Right(AgentMessage.SessionReady(sessionId = firstSession, negotiatedRpcVersion = 1))
+        }
+      }
+      withFakeObs(settings = FakeObsSettings.withPassword(password = Sensitive("another-obs-password"))) { fake =>
+        controlTexts(obsUrl = fake.url, taken = control) { relay =>
+          relay.send(message = openSession(sessionId = secondSession))
+          val refused = relay.nextText()
+          control += refused: Unit
+          AgentMessage.fromJson(text = refused) shouldBe Right(
+            AgentMessage.SessionFailed(sessionId = secondSession, reason = SessionFailure.ObsAuthFailed)
+          )
+        }
+      }
+    }
+    val text = (lines ++ control).mkString("\n")
+    text.contains(ObsPassword) shouldBe false
   }
 
   test("a wrong local OBS password reports ObsAuthFailed and opens no data channel") {

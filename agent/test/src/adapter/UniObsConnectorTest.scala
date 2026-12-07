@@ -18,10 +18,11 @@ class UniObsConnectorTest extends UniTest:
   private val protectedFake = FakeObsSettings.withPassword(password = password)
   private val obsctlRequest = ObsSessionRequest(rpcVersion = 1, eventSubscriptions = Some(65615L))
   // Room for a first handshake in a cold JVM while the other suites run; no test waits this one out.
-  private val timeout      = 5.seconds
-  private val shortTimeout = 300.millis
-  private val waitMillis   = 5000L
-  private val slackMillis  = 500L
+  private val timeout                = 5.seconds
+  private val shortTimeout           = 300.millis
+  private val waitMillis             = 5000L
+  private val slackMillis            = 500L
+  private val dropCloseTimeoutMillis = 15000L
 
   /** Timing assertions run only when asked for (SPEC 10). */
   private val slowTestsEnabled = sys.env.get("OBSCTL_SLOW").contains("1")
@@ -233,7 +234,8 @@ class UniObsConnectorTest extends UniTest:
       val sink = RecordingSink()
       opened(fake = fake, request = obsctlRequest, sink = sink): Unit
       fake.kill()
-      sink.awaitClosed().code shouldBe 1006
+      // A dropped socket can outlast the sink's usual wait. This close alone waits longer.
+      sink.awaitClosed(timeoutMillis = dropCloseTimeoutMillis).code shouldBe 1006
     }
   }
 
@@ -292,7 +294,9 @@ final class RecordingSink extends ObsFrameSink:
 
   def isEmpty: Boolean = frames.isEmpty
 
-  def awaitClosed(): SinkClosed = firstClose.get(RecordingSink.TimeoutMillis, TimeUnit.MILLISECONDS)
+  def awaitClosed(timeoutMillis: Long): SinkClosed = firstClose.get(timeoutMillis, TimeUnit.MILLISECONDS)
+
+  def awaitClosed(): SinkClosed = awaitClosed(timeoutMillis = RecordingSink.TimeoutMillis)
 
   def closeCount: Int = closes.get()
 

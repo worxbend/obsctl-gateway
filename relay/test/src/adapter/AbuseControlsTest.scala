@@ -2,7 +2,7 @@ package com.worxbend.obsctl.relay.adapter
 
 import com.worxbend.obsctl.protocol.obs.{HandshakeCodec, Hello}
 import com.worxbend.obsctl.protocol.tunnel.{AgentMessage, ObsStatus, TunnelProtocol}
-import com.worxbend.obsctl.relay.RelayConfigFixture.{load, AgentText, LoopbackYaml}
+import com.worxbend.obsctl.relay.RelayConfigFixture.{load, AgentText, LaptopText, LoopbackYaml}
 import com.worxbend.obsctl.relay.domain.{AgentPresence, AgentStatus, SessionOpener}
 import com.worxbend.obsctl.relay.{RecordingOpener, RelayDesign}
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -69,12 +69,25 @@ class AbuseControlsTest extends UniTest:
   private def status(relay: Relay, headers: Seq[(String, String)]): Int =
     RawUpgrade.status(port = relay.plainPort, path = Client, headers = headers)
 
+  private def tlsStatus(relay: Relay, headers: Seq[(String, String)]): Int =
+    RawUpgrade.status(port = relay.tlsPort, path = Client, headers = headers)
+
+  private def tlsClient(address: Option[String]): Seq[(String, String)] =
+    val certificate = Seq(ClientCert -> LaptopText)
+    address.fold(certificate)(value => certificate ++ addr(address = value))
+
   private def readHello(client: RawClient): Hello =
     HandshakeCodec.decodeHello(text = client.nextText()).fold(error => throw AssertionError(error.toString), identity)
 
   /** A wrong password, which the relay already closes with 4009. */
   private def failAuthentication(relay: Relay, headers: Seq[(String, String)]): Closed =
-    Using.resource(RawUpgrade.open(port = relay.plainPort, path = Client, headers = headers)) { client =>
+    failAuthentication(port = relay.plainPort, headers = headers)
+
+  private def failTlsAuthentication(relay: Relay, headers: Seq[(String, String)]): Closed =
+    failAuthentication(port = relay.tlsPort, headers = headers)
+
+  private def failAuthentication(port: Int, headers: Seq[(String, String)]): Closed =
+    Using.resource(RawUpgrade.open(port = port, path = Client, headers = headers)) { client =>
       val _ = readHello(client = client)
       client.sendText("""{"op":1,"d":{"rpcVersion":1,"authentication":"wrong"}}""")
       client.awaitClose()
@@ -152,6 +165,31 @@ class AbuseControlsTest extends UniTest:
       withAgent(relay = relay) {
         status(relay = relay, headers = addr(address = "192.0.2.30")) shouldBe 101
       }
+    }
+  }
+
+  test("five closes with 4009 on the TLS client door return 429, and an agent route on that listener still does not") {
+    val locked = "198.51.100.71"
+    withRelay(config = yaml(allowedAddresses = "[]", lockout = ShortLockout)) { relay =>
+      withAgent(relay = relay) {
+        (1 to 5).foreach { _ =>
+          failTlsAuthentication(relay = relay, headers = tlsClient(address = Some(locked))) shouldBe
+            Closed(code = 4009, reason = "authentication failed")
+        }
+        tlsStatus(relay = relay, headers = tlsClient(address = Some(locked))) shouldBe 429
+      }
+      agentStatus(relay = relay, path = Control, address = locked) shouldBe 101
+      agentStatus(relay = relay, path = Data, address = locked) shouldBe 400
+    }
+  }
+
+  test(
+    "on the TLS client listener, before the upgrade, an outside address gets 403 and a missing address header gets 403 when the allow-list is not empty"
+  ) {
+    val outside = "198.51.100.81"
+    withRelay(config = yaml(allowedAddresses = "[ 192.0.2.0/24 ]", lockout = ShortLockout)) { relay =>
+      tlsStatus(relay = relay, headers = tlsClient(address = Some(outside))) shouldBe 403
+      tlsStatus(relay = relay, headers = tlsClient(address = None)) shouldBe 403
     }
   }
 
