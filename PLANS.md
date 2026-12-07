@@ -1,6 +1,6 @@
 # Plan: obsctl-gateway
 
-**Status: approved 2026-11-28. Phase 5 is current. The T4.5 test tag `v0.1.0-test.1` is published and is not the production release. Checkpoint 4 still needs the owner's OCI deploy. Checkpoint 3 was approved when the owner said resume (see `docs/checkpoints/CP3.md`). Checkpoint 2 passed 2026-12-04. Checkpoint 1 was approved 2026-11-30 without the live OBS check; R2 stays open until that check.**
+**Status: approved 2026-11-28. Phase 6 client TLS is in the five client repositories. The T4.5 test tag `v0.1.0-test.1` is published and is not the production release. Checkpoint 4 still needs the owner's OCI deploy. Checkpoint 5 stays open. Checkpoint 6 stays open until the plain door is switched off on that deploy. Checkpoint 3 was approved when the owner said resume (see `docs/checkpoints/CP3.md`). Checkpoint 2 passed 2026-12-04. Checkpoint 1 was approved 2026-11-30 without the live OBS check; R2 stays open until that check.**
 
 [GOALS.md](GOALS.md) says why; [SPEC.md](SPEC.md) says what. This file says in which order, and how
 agents work it. Task ids, spec section numbers (`SPEC 4.2`), findings (`F5`), decisions (`D6`), risks
@@ -493,6 +493,12 @@ One client session over the plain door, from a real client library to a fake OBS
   - Owns: `kernel/`, `relay/`, `agent/`, `e2e/`, `docs/checkpoints/security-review.md`.
   - Accept: F1 and F2 are met by tests. A wider mode is refused. The relay service still has no certificate volume.
   - Verify: `OBSCTL_SLOW=1 ./mill __.test`.
+- [x] **T5.8 SPEC 5 test gaps** (S)
+  - Do: the tests named by F3 through F7. No new config key. The 1006 drop test waits 15 seconds on its own.
+  - Depends: T5.5, T5.7.
+  - Owns: the tests and `docs/checkpoints/security-review.md`.
+  - Accept: F3 through F7 are met by tests.
+  - Verify: `OBSCTL_SLOW=1 ./mill __.test` on `bbdc246`.
 
 - [ ] **CP5** — owner checkpoint. Every success criterion is met or has an accepted follow-up; the owner judges S16. First release tagged.
 
@@ -501,11 +507,11 @@ One client session over the plain door, from a real client library to a fake OBS
 Each task changes another repository and needs the owner's go-ahead. Each client keeps `ws://` and gains
 `wss://` with: a list of relay fingerprints to pin, and a client certificate with its key.
 
-- [ ] **T6.1 obsctl** (Crystal) (M) — owner go-ahead needed
-- [ ] **T6.2 obsctl-rs** (M) — owner go-ahead needed. Same keys in the shared `config.yml`; `native-tls` is already compiled in.
-- [ ] **T6.3 obs-stats** (M) — owner go-ahead needed. Needs a TLS feature of its WebSocket crate.
-- [ ] **T6.4 SceneDeck** (M) — owner go-ahead needed. Needs the `tls` feature of `obws`; reverses its recorded "skip TLS" decision.
-- [ ] **T6.5 SceneDeck Android** (M) — owner go-ahead needed. Certificate and key imported into the Android keystore.
+- [x] **T6.1 obsctl** (Crystal) (M) — owner go-ahead needed
+- [x] **T6.2 obsctl-rs** (M) — owner go-ahead needed. Same keys in the shared `config.yml`; `native-tls` is already compiled in.
+- [x] **T6.3 obs-stats** (M) — owner go-ahead needed. Needs a TLS feature of its WebSocket crate.
+- [x] **T6.4 SceneDeck** (M) — owner go-ahead needed. Needs the `tls` feature of `obws`; reverses its recorded "skip TLS" decision.
+- [x] **T6.5 SceneDeck Android** (M) — owner go-ahead needed. Certificate and key imported into the Android keystore.
   - Accept (each): the client connects to the TLS door with its certificate and the pinned relay fingerprint, refuses another relay certificate, and still connects over `ws://` to a local OBS.
 
 - [ ] **CP6** — owner checkpoint. All five clients use `wss://`; the plain door is switched off on the owner's gateway.
