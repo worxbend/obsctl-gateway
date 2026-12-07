@@ -475,7 +475,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Depends: CP4.
   - Owns: `docs/checkpoints/measurements.md`.
   - Accept: the numbers are recorded, and any miss has a follow-up task.
-- [ ] **T5.5 Security review** (M)
+- [x] **T5.5 Security review** (M)
   - Do: a read-only review of the four boundaries (plain door, TLS door, agent tunnel, configuration file and commands) against SPEC 5; each finding becomes a task.
   - Read: SPEC 4.4, 5, 13.
   - Depends: T4.4.
@@ -486,6 +486,13 @@ One client session over the plain door, from a real client library to a fake OBS
   - Depends: CP4.
   - Owns: `docs/checkpoints/compatibility.md`.
   - Accept: a result per client and per step; any failure has a follow-up task.
+- [ ] **T5.7 Owner-only secret files** (M)
+  - Do: refuse a gateway password file, an agent identity file, and an identity password file when group or other permission bits are set. 0600 and 0400 load. The error names the path and not the secret. A test shows the relay service does not mount the certificate directory.
+  - Read: SPEC 5 (Password, Private keys), `docs/checkpoints/security-review.md` F1 and F2, `agent/src/adapter/TrustFile.scala`.
+  - Depends: T5.5.
+  - Owns: `kernel/`, `relay/`, `agent/`, `e2e/`, `docs/checkpoints/security-review.md`.
+  - Accept: F1 and F2 are met by tests. A wider mode is refused. The relay service still has no certificate volume.
+  - Verify: `OBSCTL_SLOW=1 ./mill __.test`.
 
 - [ ] **CP5** — owner checkpoint. Every success criterion is met or has an accepted follow-up; the owner judges S16. First release tagged.
 
