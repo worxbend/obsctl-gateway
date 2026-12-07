@@ -486,7 +486,7 @@ One client session over the plain door, from a real client library to a fake OBS
   - Depends: CP4.
   - Owns: `docs/checkpoints/compatibility.md`.
   - Accept: a result per client and per step; any failure has a follow-up task.
-- [ ] **T5.7 Owner-only secret files** (M)
+- [x] **T5.7 Owner-only secret files** (M)
   - Do: refuse a gateway password file, an agent identity file, and an identity password file when group or other permission bits are set. 0600 and 0400 load. The error names the path and not the secret. A test shows the relay service does not mount the certificate directory.
   - Read: SPEC 5 (Password, Private keys), `docs/checkpoints/security-review.md` F1 and F2, `agent/src/adapter/TrustFile.scala`.
   - Depends: T5.5.
